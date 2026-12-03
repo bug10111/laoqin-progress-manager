@@ -85,7 +85,7 @@ namespace LaoQin.ProgressManager {
   public static void Run(string folder,Action<bool,string> check,Action<Action,string> fails){
    VerifyCompleteTimeline(folder,check);
    var data=new AppData();data.CurrentProjectId="current";data.Projects.Add(new Project{Id="current",Name="销冠项目"});data.Projects.Add(new Project{Id="other",Name="其他项目"});
-   data.People.Add(new Person{Id="person",Name="李明"});data.People.Add(new Person{Id="deleted",Name="历史负责人",Deleted=true});
+   data.People.Add(new Person{Id="person",Name="李明"});
    for(int i=0;i<27;i++){
     var task=new TaskItem{Id="task-"+i,ProjectId=i==26?"other":"current",Name="功能验收 "+i.ToString("D2"),Priority=i%2==0?"P0":"P1",Status=i<25?"待执行":"已完成",PersonId=i==0?"person":"",Start=i==0?"2026-10-20":"",End=i==0?"2026-10-31":"",Note=i==3?"说明包含筛选词：验收目标":"初始说明",InGantt=i==0};
     Model.Record(data,task,"创建任务","","");task.History[0].At="2026-10-20T09:00:00+08:00";data.Tasks.Add(task);
@@ -95,13 +95,21 @@ namespace LaoQin.ProgressManager {
    check(combined.Apply(data).Count==1&&combined.Apply(data)[0].Id=="task-3","状态、优先级与关键词组合筛选并支持说明搜索");
    check(new TaskQuery("current","已完成","P1","功能").Apply(data).Single().Id=="task-25","组合筛选支持任务名称");
    check(new TaskQuery("current","全部","全部","不存在").Apply(data).Count==0,"无匹配任务时查询返回空集合");
+   var ownerQuery=new TaskQuery("current",new[]{"待执行"},new[]{"P0"},"功能",personId:"person");
+   check(ownerQuery.Apply(data).Single().Id=="task-0","人员筛选与状态、优先级及关键词共同生效");
+   var ownerExport=Path.Combine(folder,"任务导出-指定负责人.xlsx");
+   TaskExcelExporter.Export(ownerExport,data,ownerQuery,new[]{TaskExportField.Name});
+   var ownerSheet=Part(ownerExport,"xl/worksheets/sheet1.xml");
+   check(Text(ownerSheet,"A4")=="功能验收 00"&&ownerSheet.Descendants(S+"row").Count(r=>(int)r.Attribute("r")>=4)==1,"按负责人导出时只有对应人员的任务");
+   var unassigned=new TaskQuery("current",Model.Statuses,Model.Priorities,"",personId:"");
+   check(unassigned.Apply(data).Count==25,"选择未分配人员时只显示未分配任务");
    var first=data.Tasks[0];first.Status="执行中";first.Name="=SUM(1,2) <&> _x0041_ 中文😀";first.Note="初始需求：完成接口权限校验。\n验收要求：保留中文、换行和特殊字符。";
    Model.Record(data,first,"需求追加",first.Status,"补充日志记录。\n包含操作人和操作时间。");first.History[0].At="2026-10-22T10:30:00+08:00";
    Model.Record(data,first,"状态变更","待讨论","通过任务编辑更新状态。","等待审批。\n审批后恢复。");first.History[0].At="2026-10-22T09:00:00+08:00";
    Model.Record(data,first,"调整甘特图排期",first.Status,"自动明细","审批通过，恢复排期。");first.History[0].At="2026-10-22T12:00:00+08:00";
    Model.Record(data,first,"需求追加",first.Status,"核对导出文件内容，确认所有筛选结果完整。");first.History[0].At="2026-10-23T14:00:00+08:00";
    Model.Record(data,first,"需求追加",first.Status,"完成回归验收并归档。");first.History[0].At="2026-10-24T16:00:00+08:00";
-   var second=data.Tasks[1];second.PersonId="deleted";second.Priority="P0";second.Name="00 没有追加需求的任务";second.Note="";second.History.Clear();
+   var second=data.Tasks[1];second.Priority="P0";second.Name="00 没有追加需求的任务";second.Note="";second.History.Clear();
    byte[] unchanged=Store.Encode(data);var every=TaskExcelExporter.Columns.Select(c=>c.Field).ToArray();
    string full=Path.Combine(folder,"任务导出-全部字段.xlsx");TaskExcelExporter.Export(full,data,all,every);var sheet=Part(full,"xl/worksheets/sheet1.xml");
    using(var zip=ZipFile.OpenRead(full))check(zip.Entries.Count==8&&zip.Entries.All(e=>{using(var stream=e.Open()){XDocument.Load(stream);return true;}}),"生成标准 XLSX 包，所有关系、样式、进度图与工作表 XML 可读取");
@@ -121,7 +129,7 @@ namespace LaoQin.ProgressManager {
    var created=DateTimeOffset.Parse("2026-10-20T09:00:00+08:00").LocalDateTime.ToOADate();var updated=DateTimeOffset.Parse("2026-10-24T16:00:00+08:00").LocalDateTime.ToOADate();
    check((double)sheet.Descendants(S+"c").Single(c=>(string)c.Attribute("r")=="K4").Element(S+"v")==created&&(double)sheet.Descendants(S+"c").Single(c=>(string)c.Attribute("r")=="L4").Element(S+"v")==updated,"创建时间与最近更新时间来自历史记录，按实际时间排序");
    int secondRow=(int)sheet.Descendants(S+"c").Single(c=>(string)c.Attribute("r")!="C3"&&String.Concat(c.Descendants(S+"t").Select(t=>t.Value))==second.Name).Parent.Attribute("r");
-   check(Text(sheet,"F"+secondRow)=="历史负责人（已删除）"&&Text(sheet,"J"+secondRow)==""&&!sheet.Descendants(S+"c").Single(c=>(string)c.Attribute("r")=="K"+secondRow).Elements().Any(),"无历史内容也保留任务行，已删除负责人正确显示且缺失创建时间留空");
+   check(Text(sheet,"F"+secondRow)=="未分配"&&Text(sheet,"J"+secondRow)==""&&!sheet.Descendants(S+"c").Single(c=>(string)c.Attribute("r")=="K"+secondRow).Elements().Any(),"无历史内容也保留任务行，无负责人显示为未分配，缺失创建时间留空");
 
    var info=sheet.Descendants(S+"row").Single(r=>(int)r.Attribute("r")==2);string infoText=String.Concat(info.Descendants(S+"t").Select(t=>t.Value));check(Text(sheet,"A2")=="销冠项目 / 任务清单"&&infoText.Contains("26 项任务")&&infoText.Contains("导出于 ")&&!infoText.Contains("状态：")&&!infoText.Contains("优先级：")&&!infoText.Contains("关键词：")&&!sheet.Descendants(S+"pane").Any(),"项目并入标题、任务数与导出时间在同一报告头，表头不冻结");
    string filtered=Path.Combine(folder,"任务导出-筛选与选列.xlsx");TaskExcelExporter.Export(filtered,data,combined,new[]{TaskExportField.Timeline,TaskExportField.Name});var small=Part(filtered,"xl/worksheets/sheet1.xml");

@@ -7,27 +7,35 @@ using System.Threading;
 using System.Threading.Tasks;
 
 namespace LaoQin.ProgressManager {
- public sealed class Store : IDisposable {
+ public sealed partial class Store : IDisposable {
   public AppData Data {get;private set;}
   public string DirectoryPath {get;private set;}
   public string FilePath {get{return Path.Combine(DirectoryPath,"workspace.sqlite3");}}
   public string RecoveryMessage="";
-  internal bool IsCloud {get{return cloud!=null;}}
+  internal bool IsCloud {get{return cloud!=null||IsTeam;}}
   internal bool WorkspaceReady {get{return Data!=null;}}
-  internal DateTime LastSavedAt {get{return cloud==null?File.GetLastWriteTime(FilePath):lastCloudAccess;}}
+  internal DateTime LastSavedAt {get{return IsCloud?lastCloudAccess:File.GetLastWriteTime(FilePath);}}
   FileStream gate;
   readonly CloudClient cloud;
   readonly SemaphoreSlim cloudGate;
   DateTime lastCloudAccess;
   public static byte[] Encode(AppData d){return WorkspaceJson.Encode(d);}
   public static AppData Decode(byte[] b){return WorkspaceJson.Decode(b);}
+  internal static AppData DecodeForImport(byte[] bytes){
+   var data=Decode(bytes);
+   Model.RemoveDeletedPeople(data);
+   return data;
+  }
   public Store(string directory,string legacy=null) {
    DirectoryPath=directory;Directory.CreateDirectory(directory);
    try{gate=new FileStream(Path.Combine(directory,"workspace.lock"),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}catch(IOException){throw new InvalidOperationException("老秦已经在运行。请使用已打开的窗口。");}
    try {
     if(File.Exists(FilePath)){
-     try{Data=LocalWorkspace.Read(FilePath);}
-     catch(Exception error){throw new InvalidOperationException("无法读取本地 SQLite 数据库。原文件已保留。\n"+error.Message,error);}
+     try{
+      Data=LocalWorkspace.Read(FilePath);
+      // 用原快照生成删除语句，和任务解绑一起写入 SQLite。
+      if(Data.People.Exists(person=>person.Deleted))Commit(data=>Model.RemoveDeletedPeople(data));
+     }catch(Exception error){throw new InvalidOperationException("无法加载本地 SQLite 数据库。原文件已保留。\n"+error.Message,error);}
     }else{
      Data=ReadLegacyJson(directory)??ReadPreviousDirectory(legacy)??Model.Sample();
      LocalWorkspace.Create(FilePath,Data);
@@ -38,12 +46,12 @@ namespace LaoQin.ProgressManager {
    var path=Path.Combine(directory,"data.json");
    if(!File.Exists(path)&&!File.Exists(path+".bak"))return null;
    try{
-    var data=Decode(File.ReadAllBytes(path));
+    var data=DecodeForImport(File.ReadAllBytes(path));
     RecoveryMessage="旧版数据已迁移到本地数据库，原 JSON 文件已保留。";
     return data;
    }catch(Exception primary){
     if(!File.Exists(path+".bak"))throw new InvalidOperationException("无法迁移旧版数据。原 JSON 文件已保留。\n"+primary.Message,primary);
-    var data=Decode(File.ReadAllBytes(path+".bak"));
+    var data=DecodeForImport(File.ReadAllBytes(path+".bak"));
     RecoveryMessage="已从旧版 JSON 备份迁移，原文件已保留。";
     return data;
    }
@@ -61,8 +69,17 @@ namespace LaoQin.ProgressManager {
   }
   internal static async Task<Store> OpenCloudAsync(string connection,string password,string localDirectory){
    var client=await CloudClient.LoginAsync(connection,password);
-   var snapshot=await client.ReadWorkspaceAsync();
+   var snapshot=await ReadCloudWorkspaceAsync(client);
    return new Store(client,snapshot,localDirectory);
+  }
+  static async Task<AppData> ReadCloudWorkspaceAsync(CloudClient client){
+   var original=await client.ReadWorkspaceAsync();
+   if(!original.People.Exists(person=>person.Deleted))return original;
+
+   var updated=original.Copy();
+   Model.RemoveDeletedPeople(updated);
+   await client.SaveChangesAsync(original,updated);
+   return updated;
   }
   void UseSnapshot(AppData snapshot){
    Data=snapshot;
@@ -70,7 +87,10 @@ namespace LaoQin.ProgressManager {
   }
   internal async Task ReloadCloudAsync(){
    await cloudGate.WaitAsync();
-   try{UseSnapshot(await cloud.ReadWorkspaceAsync());}
+   try{
+    if(team!=null)await LoadTeamSnapshotAsync();
+    else UseSnapshot(await ReadCloudWorkspaceAsync(cloud));
+   }
    finally{cloudGate.Release();}
   }
   internal async Task ChangeCloudPasswordAsync(string current,string next){
@@ -89,24 +109,33 @@ namespace LaoQin.ProgressManager {
   }
   public void Commit(Action<AppData> change){var next=ApplyChange(change);Write(next);Data=next;}
   async Task SaveCloudAsync(AppData next){
-   if(!WorkspaceReady)throw new InvalidOperationException("请先配置 PostgreSQL 数据库。");
+   if(!WorkspaceReady)throw new InvalidOperationException("工作区尚未加载。");
+   if(team!=null){
+    UseTeamSnapshot(await team.SaveAsync(new TeamWorkspace(teamRevision,Encode(next))));
+    return;
+   }
    await cloud.SaveChangesAsync(Data,next);
    UseSnapshot(next);
   }
   internal async Task CommitAsync(Action<AppData> change){
    if(!IsCloud){Commit(change);return;}
+   RequireRoot();
    await cloudGate.WaitAsync();
    try{await SaveCloudAsync(ApplyChange(change));}
    finally{cloudGate.Release();}
   }
-  public void Backup(string path){SafeOutput(path,Encode(Data));}
+  public void Backup(string path){RequireRoot();SafeOutput(path,Encode(Data));}
   internal async Task BackupAsync(string path){
+   RequireRoot();
    if(!IsCloud){Backup(path);return;}
    await cloudGate.WaitAsync();
-   try{SafeOutput(path,Encode(await cloud.ReadWorkspaceAsync()));}
+   try{
+    if(team!=null)SafeOutput(path,(await team.ExportAsync()).ReadBytes());
+    else SafeOutput(path,Encode(await cloud.ReadWorkspaceAsync()));
+   }
    finally{cloudGate.Release();}
   }
-  public void Restore(string path){var next=Decode(File.ReadAllBytes(path));Write(next);Data=next;}
+  public void Restore(string path){var next=DecodeForImport(File.ReadAllBytes(path));Write(next);Data=next;}
   string SaveImportBackup(AppData before){
    var folder=Path.Combine(DirectoryPath,"backups");
    Directory.CreateDirectory(folder);
@@ -115,7 +144,7 @@ namespace LaoQin.ProgressManager {
    return safety;
   }
   public string ImportAll(string path){
-   return ReplaceLocal(Decode(File.ReadAllBytes(path)));
+   return ReplaceLocal(DecodeForImport(File.ReadAllBytes(path)));
   }
   string ReplaceLocal(AppData next){
    string safety=SaveImportBackup(Data);
@@ -123,24 +152,32 @@ namespace LaoQin.ProgressManager {
    Data=next;
    return safety;
   }
-  internal async Task<string> ImportAllAsync(string path){
-   if(!IsCloud)return ImportAll(path);
-   return await ImportCloudSnapshotAsync(Decode(File.ReadAllBytes(path)));
+  internal Task<string> ImportAllAsync(AppData next){
+   RequireRoot();
+   if(!IsCloud)return Task.FromResult(ReplaceLocal(next));
+   return ImportCloudSnapshotAsync(next);
   }
   internal Task<string> MigrateLocalAsync(AppData source){
-   return ImportCloudSnapshotAsync(Decode(Encode(source)));
+   return ImportCloudSnapshotAsync(DecodeForImport(Encode(source)));
   }
   internal async Task<string> MigrateCloudToLocalAsync(Store local){
    await cloudGate.WaitAsync();
    try{
     var source=await cloud.ReadWorkspaceAsync();
-    return local.ReplaceLocal(Decode(Encode(source)));
+    return local.ReplaceLocal(DecodeForImport(Encode(source)));
    }finally{cloudGate.Release();}
   }
   async Task<string> ImportCloudSnapshotAsync(AppData next){
    await cloudGate.WaitAsync();
    try{
-    if(!WorkspaceReady)throw new InvalidOperationException("请先配置 PostgreSQL 数据库。");
+    if(!WorkspaceReady)throw new InvalidOperationException("工作区尚未加载。");
+    if(team!=null){
+     // 备份和导入使用同一工作区版本，期间发生其他更新时由服务端拒绝覆盖。
+     var before=await team.ExportAsync();
+     var backup=SaveImportBackup(Decode(before.ReadBytes()));
+     UseTeamSnapshot(await team.ImportAsync(new TeamWorkspace(before.Revision,Encode(next))));
+     return backup;
+    }
     string safety=null;
     await cloud.ReplaceAsync(next,current=>safety=SaveImportBackup(current));
     UseSnapshot(next);
@@ -152,7 +189,8 @@ namespace LaoQin.ProgressManager {
    try{using(var f=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){f.Write(bytes,0,bytes.Length);f.Flush(true);}if(File.Exists(full))File.Replace(temp,full,null,true);else File.Move(temp,full);}finally{if(File.Exists(temp))File.Delete(temp);}
   }
   public void Dispose(){
-   if(cloud!=null)cloudGate.Dispose();
+   if(IsCloud)cloudGate.Dispose();
+   team?.Dispose();
    if(gate!=null){gate.Dispose();gate=null;}
   }
  }

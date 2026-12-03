@@ -9,7 +9,14 @@ using System.Runtime.Serialization;
 
 namespace LaoQin.ProgressManager {
  [DataContract] public class Project { [DataMember] public string Id; [DataMember] public string Name; [DataMember] public bool Example; internal long? StorageOrder; internal Project Copy()=>(Project)MemberwiseClone(); }
- [DataContract] public class Person { [DataMember] public string Id; [DataMember] public string Name; [DataMember] public bool Deleted; internal long? StorageOrder; internal Person Copy()=>(Person)MemberwiseClone(); }
+ [DataContract] public class Person {
+  [DataMember] public string Id;
+  [DataMember] public string Name;
+  // 读取旧版备份和数据库时用于识别待物理删除的人员。
+  [DataMember] public bool Deleted;
+  internal long? StorageOrder;
+  internal Person Copy()=>(Person)MemberwiseClone();
+ }
  [DataContract] public class Change {
   [DataMember] public string Priority;
   [DataMember] public string At; [DataMember] public string Kind; [DataMember] public string Before; [DataMember] public string After;
@@ -69,7 +76,7 @@ namespace LaoQin.ProgressManager {
   public static DateTime Parse(string d) { return DateTime.ParseExact(d, "yyyy-MM-dd", CultureInfo.InvariantCulture); }
   public static bool IsDate(string d) { DateTime x; return DateTime.TryParseExact(d,"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out x); }
   public static DateTime Monday(DateTime d) { return d.Date.AddDays(-((int)d.DayOfWeek + 6) % 7); }
-  public static string PersonName(AppData d, string id) { var p=d.People.FirstOrDefault(x=>x.Id==id); return p==null ? "未分配" : p.Name+(p.Deleted?"（已删除）":""); }
+  public static string PersonName(AppData d, string id) { return d.People.Find(person=>person.Id==id)?.Name??"未分配"; }
   public static string Range(TaskItem t) { return IsDate(t.Start) ? t.Start.Replace('-','.')+" — "+t.End.Replace('-','.') : "尚未安排"; }
   public static bool IsCurrentGanttTask(TaskItem t) { if(!IsDate(t.Start)||!IsDate(t.End))return false;if(t.InGantt||t.Status=="已完成")return true;if(String.IsNullOrEmpty(t.PersonId))return false;return !t.History.Any(h=>h.Kind=="退出本次排期"); }
   public static List<Change> Timeline(TaskItem t) { return t.History.AsEnumerable().Reverse().OrderBy(h=>DateTimeOffset.Parse(h.At)).ToList(); }
@@ -181,6 +188,36 @@ namespace LaoQin.ProgressManager {
    if(!d.Projects.Any(p=>p.Id==id))throw new InvalidOperationException("项目不存在或已被删除。");
    d.Tasks.RemoveAll(t=>t.ProjectId==id);d.Projects.RemoveAll(p=>p.Id==id);
    if(d.CurrentProjectId==id||!d.Projects.Any(p=>p.Id==d.CurrentProjectId))d.CurrentProjectId=d.Projects.Count==0?"":d.Projects[0].Id;
+  }
+  internal static void DeletePerson(AppData data,string id){
+   var person=data.People.Find(candidate=>candidate.Id==id)
+    ??throw new InvalidOperationException("人员不存在或已被删除。");
+   RemovePeople(data,new Dictionary<string,string>(StringComparer.Ordinal){[person.Id]=person.Name});
+  }
+  internal static bool RemoveDeletedPeople(AppData data){
+   var deleted=data.People.Where(person=>person.Deleted).ToDictionary(person=>person.Id,person=>person.Name,StringComparer.Ordinal);
+   if(deleted.Count==0)return false;
+
+   RemovePeople(data,deleted);
+   return true;
+  }
+  static void RemovePeople(AppData data,Dictionary<string,string> people){
+   // 人员档案独立于项目，解除所有项目中的负责人关联，保留任务及原有历史。
+   foreach(var task in data.Tasks){
+    if(String.IsNullOrEmpty(task.PersonId)||!people.TryGetValue(task.PersonId,out var name))continue;
+
+    string previousStatus=task.Status;
+    bool wasScheduled=IsCurrentGanttTask(task);
+    task.PersonId="";
+    if(task.Status=="执行中")task.Status="待执行";
+    task.InGantt=false;
+
+    bool leftSchedule=wasScheduled&&!IsCurrentGanttTask(task);
+    string detail=ChangeLine("负责人",name,"未分配");
+    if(leftSchedule)detail+="\n"+ChangeLine("当前排期","已纳入","未纳入");
+    Record(data,task,leftSchedule?"退出本次排期":"移除负责人",previousStatus,detail);
+   }
+   data.People.RemoveAll(person=>people.ContainsKey(person.Id));
   }
   public static AppData Sample() {
    var d=new AppData(); var p=new Project {Id=Id(),Name="智能业务平台",Example=true};d.Projects.Add(p);d.CurrentProjectId=p.Id;

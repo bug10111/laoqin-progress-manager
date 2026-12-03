@@ -16,6 +16,7 @@ using System.Windows.Automation;
 namespace LaoQin.ProgressManager {
  public static class Ui {
   internal static Action<Window> TestDialogReady;
+  internal static readonly double SystemPixelsPerDip=VisualTreeHelper.GetDpi(new DrawingVisual()).PixelsPerDip;
   public static Brush Ink=B("#202B40"),Muted=B("#7B8597"),Line=B("#E8ECF3"),Brand=B("#4D65E6"),BrandSoft=B("#EDF0FF"),Bg=B("#F7F8FC"),Side=B("#F0F3F9");
   public static Brush B(string c){return (Brush)new BrushConverter().ConvertFromString(c);}
   public static void Init(){
@@ -26,6 +27,7 @@ namespace LaoQin.ProgressManager {
    <Style TargetType='ComboBox'><Setter Property='Padding' Value='10,8'/><Setter Property='MinHeight' Value='36'/><Setter Property='Background' Value='White'/><Setter Property='BorderBrush' Value='#E3E8F2'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ComboBox'><Grid><ToggleButton Focusable='False' IsChecked='{Binding IsDropDownOpen,Mode=TwoWay,RelativeSource={RelativeSource TemplatedParent}}'><ToggleButton.Template><ControlTemplate TargetType='ToggleButton'><Border Background='White' BorderBrush='#E3E8F2' BorderThickness='1' CornerRadius='6'><Grid><TextBlock Text='⌄' HorizontalAlignment='Right' VerticalAlignment='Center' Margin='0,0,11,3' Foreground='#7B8597'/></Grid></Border></ControlTemplate></ToggleButton.Template></ToggleButton><ContentPresenter IsHitTestVisible='False' Content='{TemplateBinding SelectionBoxItem}' ContentTemplate='{TemplateBinding SelectionBoxItemTemplate}' Margin='11,7,29,7' VerticalAlignment='Center'/><Popup Name='PART_Popup' IsOpen='{TemplateBinding IsDropDownOpen}' Placement='Bottom' AllowsTransparency='True' Focusable='False'><Border Background='White' BorderBrush='#E3E8F2' BorderThickness='1' CornerRadius='6' MinWidth='{Binding ActualWidth,RelativeSource={RelativeSource TemplatedParent}}' Padding='5'><ScrollViewer MaxHeight='300'><ItemsPresenter/></ScrollViewer></Border></Popup></Grid></ControlTemplate></Setter.Value></Setter></Style>
    <Style TargetType='ComboBoxItem'><Setter Property='Padding' Value='10,8'/><Setter Property='HorizontalContentAlignment' Value='Stretch'/><Setter Property='Template'><Setter.Value><ControlTemplate TargetType='ComboBoxItem'><Border x:Name='b' Padding='{TemplateBinding Padding}' Background='White' CornerRadius='4'><ContentPresenter/></Border><ControlTemplate.Triggers><Trigger Property='IsHighlighted' Value='True'><Setter TargetName='b' Property='Background' Value='#EDF0FF'/></Trigger><Trigger Property='IsSelected' Value='True'><Setter TargetName='b' Property='Background' Value='#EDF0FF'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
    <Style TargetType='CheckBox'><Setter Property='Margin' Value='0,6'/><Setter Property='VerticalContentAlignment' Value='Center'/><Setter Property='Cursor' Value='Hand'/></Style>
+   <DataTemplate x:Key='TaskPersonOptionTemplate'><TextBlock Text='{Binding Label, Mode=OneWay}' TextTrimming='CharacterEllipsis'/></DataTemplate>
    </ResourceDictionary>";
    Application.Current.Resources.MergedDictionaries.Add((ResourceDictionary)XamlReader.Parse(x));
   }
@@ -101,12 +103,60 @@ namespace LaoQin.ProgressManager {
   internal Task AddNewAsync(){return AddAsync();}
   internal FrameworkElement Preview(){Build();return (FrameworkElement)popup.Child;}
   public EntityPicker(Store s,Window w,bool isProject,string selected,Func<string,Task> onChanged,bool manageOnly=false,bool allowClear=false){store=s;owner=w;project=isProject;current=selected;changed=onChanged;manager=manageOnly;this.allowClear=allowClear&&!isProject&&!manageOnly;button=Ui.Button("",()=>{Build();popup.IsOpen=!popup.IsOpen;});button.HorizontalContentAlignment=HorizontalAlignment.Left;Children.Add(button);popup=Ui.Popup(button,new Grid(),285);Update();}
-  void Update(){string label=project?store.Data.Projects.Where(x=>x.Id==current).Select(x=>x.Name).FirstOrDefault():store.Data.People.Where(x=>x.Id==current).Select(x=>x.Name+(x.Deleted?"（已删除）":"")).FirstOrDefault();button.Content=manager?"♧  人员  ·  "+store.Data.People.Count(x=>!x.Deleted)+"   ⌄":(label??(project?(store.Data.Projects.Count==0?"暂无项目":"选择项目"):allowClear?"未分配":"选择负责人"))+"  ⌄";button.ToolTip=label;AutomationProperties.SetName(button,project?"项目下拉管理":manager?"人员下拉管理":"负责人下拉选择");}
+  void Update(){
+   string label=project
+    ?store.Data.Projects.Find(x=>x.Id==current)?.Name
+    :store.Data.People.Find(x=>x.Id==current&&!x.Deleted)?.Name;
+   button.Content=manager?"♧  人员  ·  "+store.Data.People.Count(x=>!x.Deleted)+"   ⌄":(label??(project?(store.Data.Projects.Count==0?"暂无项目":"选择项目"):allowClear?"未分配":"选择负责人"))+"  ⌄";
+   button.ToolTip=label;
+   AutomationProperties.SetName(button,project?"项目下拉管理":manager?"人员下拉管理":"负责人下拉选择");
+  }
   void Build(){
    var panel=Ui.Stack();var list=Ui.Stack();var items=project?store.Data.Projects.Select(x=>new Choice{Id=x.Id,Label=x.Name}).ToList():store.Data.People.Where(x=>!x.Deleted).Select(x=>new Choice{Id=x.Id,Label=x.Name}).ToList();
    if(allowClear){var clear=Ui.ButtonAsync("未分配（取消负责人）",owner,()=>PickAsync(""));clear.HorizontalContentAlignment=HorizontalAlignment.Left;clear.BorderThickness=new Thickness(0);clear.Foreground=Ui.Muted;if(String.IsNullOrEmpty(current))clear.Background=Ui.BrandSoft;list.Children.Add(clear);}
-   foreach(var item in items){var local=item;var row=new Grid();row.ColumnDefinitions.Add(new ColumnDefinition());row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(34)});var pick=Ui.ButtonAsync(item.Label,owner,()=>PickAsync(local.Id));pick.HorizontalContentAlignment=HorizontalAlignment.Left;pick.BorderThickness=new Thickness(0);if(item.Id==current)pick.Background=Ui.BrandSoft;row.Children.Add(pick);var del=Ui.ButtonAsync("×",owner,()=>DeleteAsync(local.Id,local.Label));del.Padding=new Thickness(6);del.BorderThickness=new Thickness(0);del.ToolTip="删除"+item.Label;AutomationProperties.SetName(del,"删除"+item.Label);Grid.SetColumn(del,1);row.Children.Add(del);list.Children.Add(row);}
-   panel.Children.Add(new ScrollViewer{Content=list,MaxHeight=300,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});var add=Ui.ButtonAsync("＋ 增加"+(project?"项目":"人员"),owner,AddAsync);add.Margin=new Thickness(0,8,0,0);add.Foreground=Ui.Brand;panel.Children.Add(add);((Border)popup.Child).Child=panel;
+   foreach(var item in items)list.Children.Add(BuildRow(item));
+   panel.Children.Add(new ScrollViewer{Content=list,MaxHeight=300,VerticalScrollBarVisibility=ScrollBarVisibility.Auto});
+   if(store.IsRoot){
+    var add=Ui.ButtonAsync("＋ 增加"+(project?"项目":"人员"),owner,AddAsync);
+    add.Margin=new Thickness(0,8,0,0);add.Foreground=Ui.Brand;panel.Children.Add(add);
+   }
+   ((Border)popup.Child).Child=panel;
+  }
+  Grid BuildRow(Choice item){
+   var row=new Grid();
+   row.ColumnDefinitions.Add(new ColumnDefinition());
+   bool hasAccountAction=manager&&!project&&store.IsTeam&&store.IsRoot;
+   if(hasAccountAction){
+    var label=Ui.Ellipsis(item.Label,13);
+    label.Margin=new Thickness(8,0,8,0);
+    row.Children.Add(label);
+    var account=Ui.ButtonAsync("账号设置",owner,async ()=>{
+     popup.IsOpen=false;
+     await TeamDialogs.EditAccountAsync(owner,store,item.Id,item.Label);
+    });
+    account.Padding=new Thickness(8);
+    AutomationProperties.SetName(account,item.Label+"的账号设置");
+    AddRowAction(row,account);
+   }else{
+    var pick=Ui.ButtonAsync(item.Label,owner,()=>PickAsync(item.Id));
+    pick.HorizontalContentAlignment=HorizontalAlignment.Left;pick.BorderThickness=new Thickness(0);
+    if(item.Id==current)pick.Background=Ui.BrandSoft;
+    row.Children.Add(pick);
+   }
+   if(store.IsRoot){
+    var delete=Ui.ButtonAsync("×",owner,()=>DeleteAsync(item.Id,item.Label));
+    delete.Padding=new Thickness(8);
+    delete.BorderThickness=new Thickness(0);
+    delete.ToolTip="删除"+item.Label;
+    AutomationProperties.SetName(delete,"删除"+item.Label);
+    AddRowAction(row,delete);
+   }
+   return row;
+  }
+  static void AddRowAction(Grid row,Button button){
+   Grid.SetColumn(button,row.ColumnDefinitions.Count);
+   row.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+   row.Children.Add(button);
   }
   async Task PickAsync(string id){
    popup.IsOpen=false;
@@ -115,6 +165,7 @@ namespace LaoQin.ProgressManager {
    Update();
   }
   async Task AddAsync(){
+   if(!store.IsRoot)return;
    popup.IsOpen=false;
    string name=Ui.Prompt(owner,"增加"+(project?"项目":"人员"),project?"项目名称":"人员姓名");
    if(name==null)return;
@@ -132,10 +183,29 @@ namespace LaoQin.ProgressManager {
    await PickAsync(id);
   }
   async Task DeleteAsync(string id,string name){
-   popup.IsOpen=false;int count=project?store.Data.Tasks.Count(t=>t.ProjectId==id):store.Data.Tasks.Count(t=>t.PersonId==id);
-   string message=project?"删除项目“"+name+"”？\n该项目的全部 "+count+" 项任务、甘特图排期及时间线将一并清除。\n共享人员档案和独立备份文件会保留。允许删除最后一个项目。":"删除人员“"+name+"”？\n已关联的任务和时间线会保留该人员的记录。";
-   if(MessageBox.Show(owner,message,"删除确认",MessageBoxButton.OKCancel,MessageBoxImage.Warning)!=MessageBoxResult.OK)return;
-   await store.CommitAsync(d=>{if(project){Model.DeleteProject(d,id);}else{var p=d.People.First(x=>x.Id==id);p.Deleted=true;}});
+   if(!store.IsRoot)return;
+   popup.IsOpen=false;
+   string message;
+   if(project){
+    int count=store.Data.Tasks.Count(t=>t.ProjectId==id);
+    message=$"删除项目“{name}”？\n该项目的全部 {count} 项任务、甘特图排期及时间线将一并清除。\n共享人员档案和独立备份文件会保留。允许删除最后一个项目。";
+   }else{
+    // 人员档案由各项目共享，按整个工作区统计受影响的任务。
+    int count=store.Data.Tasks.Count(t=>t.PersonId==id);
+    message=$"永久删除人员“{name}”？\n关联任务：{count} 项。";
+    if(count>0){
+     message+="\n保留任务、计划日期和时间线，负责人改为未分配。执行中的任务退回待执行，未完成的任务退出当前排期。";
+    }
+    if(store.IsTeam)message+="\n如已设置团队登录账号，账号将一并删除，现有会话将失效。";
+   }
+   var defaultResult=project?MessageBoxResult.None:MessageBoxResult.Cancel;
+   if(MessageBox.Show(owner,message,"删除确认",MessageBoxButton.OKCancel,MessageBoxImage.Warning,defaultResult)!=MessageBoxResult.OK)return;
+
+   // 使用现有保存路径提交任务解绑和人员删除，成功后刷新界面。
+   await store.CommitAsync(d=>{
+    if(project)Model.DeleteProject(d,id);
+    else Model.DeletePerson(d,id);
+   });
    await PickAsync(current==id?(project?store.Data.CurrentProjectId:""):current);
   }
  }

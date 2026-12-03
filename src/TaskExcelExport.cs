@@ -18,24 +18,28 @@ namespace LaoQin.ProgressManager {
  // 列表与导出共享查询，分页只在界面显示时应用。
  public sealed class TaskQuery {
   public readonly string ProjectId,Status,Priority,Search;
+  readonly string personId;
   public readonly DateTime? PlanStart,PlanEnd;
   readonly HashSet<string> statuses,priorities;
   public TaskQuery(string projectId,string status,string priority,string search):this(projectId,status=="全部"?Model.Statuses:new[]{status},priority=="全部"?Model.Priorities:new[]{priority},search){}
-  public TaskQuery(string projectId,IEnumerable<string> selectedStatuses,IEnumerable<string> selectedPriorities,string search,DateTime? planStart=null,DateTime? planEnd=null){
+  public TaskQuery(string projectId,IEnumerable<string> selectedStatuses,IEnumerable<string> selectedPriorities,string search,DateTime? planStart=null,DateTime? planEnd=null,string personId=null){
    PlanStart=planStart.HasValue?(DateTime?)planStart.Value.Date:null;PlanEnd=planEnd.HasValue?(DateTime?)planEnd.Value.Date:null;
    if(PlanStart.HasValue!=PlanEnd.HasValue||PlanStart>PlanEnd)throw new ArgumentException("请填写正确、完整的计划时间段。");
-   ProjectId=projectId;statuses=new HashSet<string>(selectedStatuses??Model.Statuses);priorities=new HashSet<string>(selectedPriorities??Model.Priorities);Search=(search??"").Trim();
+   ProjectId=projectId;this.personId=personId;statuses=new HashSet<string>(selectedStatuses??Model.Statuses);priorities=new HashSet<string>(selectedPriorities??Model.Priorities);Search=(search??"").Trim();
    Status=FilterSummary(Model.Statuses,statuses);Priority=FilterSummary(Model.Priorities,priorities);
   }
   static string FilterSummary(string[] options,HashSet<string> selected){return selected.SetEquals(options)?"全部":selected.Count==0?"未选择":String.Join("、",options.Where(selected.Contains));}
   public List<TaskItem> Apply(AppData data){
-   return Model.OrderTaskList(data.Tasks.Where(t=>t.ProjectId==ProjectId&&statuses.Contains(t.Status)&&priorities.Contains(t.Priority)&&MatchesPlanRange(t)&&(Search.Length==0||Contains(t.Name)||Contains(t.Note)||t.History.Any(h=>Contains(h.Note)||(h.Kind=="需求追加"&&Contains(h.Detail)))))).ToList();
+   var matches=data.Tasks.Where(t=>t.ProjectId==ProjectId&&(personId==null||t.PersonId==personId)
+    &&statuses.Contains(t.Status)&&priorities.Contains(t.Priority)&&MatchesPlanRange(t)
+    &&(Search.Length==0||Contains(t.Name)||Contains(t.Note)||t.History.Any(h=>Contains(h.Note)||(h.Kind=="需求追加"&&Contains(h.Detail)))));
+   return Model.OrderTaskList(matches).ToList();
   }
   bool MatchesPlanRange(TaskItem task){
    return !PlanStart.HasValue||Model.IsDate(task.Start)&&Model.IsDate(task.End)&&Model.Parse(task.Start)<=PlanEnd.Value&&Model.Parse(task.End)>=PlanStart.Value;
   }
   bool Contains(string value){return !String.IsNullOrEmpty(value)&&value.IndexOf(Search,StringComparison.CurrentCultureIgnoreCase)>=0;}
-  public string Summary(AppData data){var project=data.Projects.First(x=>x.Id==ProjectId);return "项目："+project.Name+"；状态："+Status+"；优先级："+Priority+"；关键词："+(Search.Length==0?"无":Search)+(PlanStart.HasValue?"\n计划时间："+Model.Date(PlanStart.Value)+" — "+Model.Date(PlanEnd.Value):"");}
+  public string Summary(AppData data){var project=data.Projects.First(x=>x.Id==ProjectId);return "项目："+project.Name+"；状态："+Status+"；优先级："+Priority+"；关键词："+(Search.Length==0?"无":Search)+(personId==null?"":"；负责人："+Model.PersonName(data,personId))+(PlanStart.HasValue?"\n计划时间："+Model.Date(PlanStart.Value)+" — "+Model.Date(PlanEnd.Value):"");}
  }
  public enum TaskExportField { Number,Project,Name,Priority,Status,Person,Start,End,InGantt,Created,Updated,Timeline }
  internal static class TaskTimelineTypes {
@@ -196,7 +200,7 @@ namespace LaoQin.ProgressManager {
   static string Display(object value,TaskExportField field){if(value is DateTime)return ((DateTime)value).ToString(field==TaskExportField.Start||field==TaskExportField.End?"yyyy-MM-dd":"yyyy-MM-dd HH:mm");return Convert.ToString(value,CultureInfo.InvariantCulture);}
   static double TextHeight(string text,double width,double fontSize=44.0/3){
    if(String.IsNullOrEmpty(text))return 0;
-   var formatted=new FormattedText(text,CultureInfo.GetCultureInfo("zh-CN"),FlowDirection.LeftToRight,new Typeface("Microsoft YaHei"),fontSize,Brushes.Black){MaxTextWidth=Math.Max(25,width*ColumnUnitPixels-14)};
+   var formatted=new FormattedText(text,CultureInfo.GetCultureInfo("zh-CN"),FlowDirection.LeftToRight,new Typeface("Microsoft YaHei"),fontSize,Brushes.Black,Ui.SystemPixelsPerDip){MaxTextWidth=Math.Max(25,width*ColumnUnitPixels-14)};
    return formatted.Height*0.75;
   }
   // 超长说明分为连续行，保留全部文字，避免超过 Excel 单元格与行高限制。

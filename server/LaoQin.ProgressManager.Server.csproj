@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Npgsql" Version="10.0.3" />
+    <Compile Include="*.cs" />
+    <Compile Include="../src/CloudClient.cs" Link="Shared/CloudClient.cs" />
+    <Compile Include="../src/CloudRepository.cs" Link="Shared/CloudRepository.cs" />
+    <Compile Include="../src/RelationalWorkspace.cs" Link="Shared/RelationalWorkspace.cs" />
+    <Compile Include="../src/Models.cs" Link="Shared/Models.cs" />
+    <Compile Include="../src/GanttDateChange.cs" Link="Shared/GanttDateChange.cs" />
+    <Compile Include="../src/TaskExportPreferences.cs" Link="Shared/TaskExportPreferences.cs" />
+    <Compile Include="../src/WorkspaceJson.cs" Link="Shared/WorkspaceJson.cs" />
+    <Compile Include="../src/TeamProtocol.cs" Link="Shared/TeamProtocol.cs" />
+    <EmbeddedResource Include="../src/schema.sql" LogicalName="LaoQin.ProgressManager.schema.sql" />
+  </ItemGroup>
+</Project>

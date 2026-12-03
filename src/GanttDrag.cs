@@ -33,15 +33,17 @@ namespace LaoQin.ProgressManager {
    LostKeyboardFocus+=(s,e)=>{if(IsPointerActive)CancelDrag();};
   }
   internal static GanttDragMode PickDragMode(BarHit hit,double x){double edge=Math.Min(7,hit.Rect.Width*.22);if(hit.StartVisible&&x-hit.Rect.Left<=edge)return GanttDragMode.Start;if(hit.EndVisible&&hit.Rect.Right-x<=edge)return GanttDragMode.End;return GanttDragMode.Move;}
-  void UpdateHover(Point point){var hit=hits.FirstOrDefault(h=>h.Rect.Contains(point));if(hoverHit!=hit){hoverHit=hit;InvalidateVisual();}Cursor=hit==null?Cursors.Arrow:hit.IsLabel||ScheduleDragged==null?Cursors.Hand:PickDragMode(hit,point.X)==GanttDragMode.Move?Cursors.Hand:Cursors.SizeWE;ToolTip=hit==null?null:hit.Task.Name+"\n"+Model.Range(hit.Task)+"\nShift + 单击增减选择；拖中间移动选中任务；拖两端仅调整当前任务";}
+  void UpdateHover(Point point){var hit=hits.FirstOrDefault(h=>h.Rect.Contains(point));if(hoverHit!=hit){hoverHit=hit;InvalidateVisual();}Cursor=hit==null?Cursors.Arrow:hit.IsLabel||ScheduleDragged==null?Cursors.Hand:PickDragMode(hit,point.X)==GanttDragMode.Move?Cursors.Hand:Cursors.SizeWE;ToolTip=hit==null?null:hit.Task.Name+"\n"+Model.Range(hit.Task)+(IsReadOnly?"":"\nShift + 单击增减选择；拖中间移动选中任务；拖两端仅调整当前任务");}
   internal bool BeginPointer(Point point,ModifierKeys modifiers=ModifierKeys.None){
    CancelDrag();pressedHit=hits.FirstOrDefault(h=>h.Rect.Contains(point));if(pressedHit==null){ClearSelection();return false;}
+   pressedPoint=pointer=point;moved=false;
+   if(IsReadOnly)return true;
    shiftGesture=(modifiers&ModifierKeys.Shift)!=0;selectedBeforePress=selectedTasks.Contains(pressedHit.Task.Id);if(!selectedBeforePress){if(!shiftGesture)selectedTasks.Clear();selectedTasks.Add(pressedHit.Task.Id);NotifySelection();}
-   pressedPoint=pointer=point;moved=false;originalTask=Data.Tasks.First(t=>t.Id==pressedHit.Task.Id);dragMode=PickDragMode(pressedHit,point.X);dragDayWidth=(TimelineWidth-166)/Days;dragOriginals=dragMode==GanttDragMode.Move?Tasks.Where(t=>selectedTasks.Contains(t.Id)).ToList():new List<TaskItem>{originalTask};return true;
+   originalTask=Data.Tasks.First(t=>t.Id==pressedHit.Task.Id);dragMode=PickDragMode(pressedHit,point.X);dragDayWidth=(TimelineWidth-166)/Days;dragOriginals=dragMode==GanttDragMode.Move?Tasks.Where(t=>selectedTasks.Contains(t.Id)).ToList():new List<TaskItem>{originalTask};return true;
   }
   internal void MovePointer(Point point){
    if(pressedHit==null)return;pointer=point;if(Math.Abs(point.X-pressedPoint.X)>=SystemParameters.MinimumHorizontalDragDistance||Math.Abs(point.Y-pressedPoint.Y)>=SystemParameters.MinimumVerticalDragDistance)moved=true;
-   if(!moved||pressedHit.IsLabel||ScheduleDragged==null)return;
+   if(!moved||pressedHit.IsLabel||IsReadOnly||ScheduleDragged==null)return;
    if(!dragging){dragging=true;ToolTip=null;if(DragStateChanged!=null)DragStateChanged(true);}
    int days=(int)Math.Max(Int32.MinValue,Math.Min(Int32.MaxValue,Math.Round((point.X-pressedPoint.X)/dragDayWidth,MidpointRounding.AwayFromZero)));dragDrafts=dragMode==GanttDragMode.Move?GanttDateChange.CreateGroup(dragOriginals,days):new List<GanttDateChange>{GanttDateChange.Create(originalTask,dragMode,days)};
    Cursor=dragMode==GanttDragMode.Move?Cursors.SizeAll:Cursors.SizeWE;Width=Math.Max(Width,RequiredWidth(RenderTasks(),Start,Days,TimelineWidth,ShowDetails));InvalidateVisual();

@@ -16,7 +16,7 @@ namespace LaoQin.ProgressManager {
    for(int i=0;i<Model.ProgressStatuses.Length-1;i++)drawing.DrawLine(new Pen(i<current?completed:pending,2),new Point(step*(i+.5)+radius,y),new Point(step*(i+1.5)-radius,y));
    for(int i=0;i<Model.ProgressStatuses.Length;i++){
     bool selected=i==current;var color=selected?active:i<current?completed:pending;drawing.DrawEllipse(i<=current?color:Brushes.White,new Pen(color,1.5),new Point(step*(i+.5),y),radius,radius);
-    var label=new FormattedText(Model.ProgressStatuses[i],CultureInfo.GetCultureInfo("zh-CN"),FlowDirection.LeftToRight,new Typeface(new FontFamily("Microsoft YaHei UI"),FontStyles.Normal,selected?FontWeights.SemiBold:FontWeights.Normal,FontStretches.Normal),11,selected?active:Ui.Muted);drawing.DrawText(label,new Point(step*(i+.5)-label.Width/2,42));
+    var label=new FormattedText(Model.ProgressStatuses[i],CultureInfo.GetCultureInfo("zh-CN"),FlowDirection.LeftToRight,new Typeface(new FontFamily("Microsoft YaHei UI"),FontStyles.Normal,selected?FontWeights.SemiBold:FontWeights.Normal,FontStretches.Normal),11,selected?active:Ui.Muted,Ui.SystemPixelsPerDip);drawing.DrawText(label,new Point(step*(i+.5)-label.Width/2,42));
    }
   }
  }

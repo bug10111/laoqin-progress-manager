@@ -49,12 +49,56 @@ namespace LaoQin.ProgressManager {
     Check(Model.TimelineEntries(reopened.Data.Tasks[0])[1].Note=="第一行\n第二行"&&Model.TimelineEntries(reopened.Data.Tasks[1]).Single().Note=="更新旧版备注","重新打开工作区仍能读取修改后的多行备注与旧版备注");
    }
   }
+  static void VerifyPersonDeletion(string folder){
+   string directory=Path.Combine(folder,"person-delete-store");
+   Directory.CreateDirectory(directory);
+   var data=Model.Sample();
+   var person=data.People[0];
+   var legacy=data.People[1];
+   legacy.Deleted=true;
+   var otherProject=new Project{Id=Model.Id(),Name="共享人员的第二个项目"};
+   data.Projects.Add(otherProject);
+   var completed=data.Tasks[1];
+   completed.ProjectId=otherProject.Id;
+   completed.Status="已完成";
+   var completedId=completed.Id;
+   var active=data.Tasks[0];
+   var activeId=active.Id;
+   var legacyTaskId=data.Tasks.Single(task=>task.PersonId==legacy.Id).Id;
+   string path=Path.Combine(directory,"workspace.sqlite3");
+   LocalWorkspace.Create(path,data);
+
+   using(var store=new Store(directory)){
+    var migrated=LocalWorkspace.Read(path);
+    var legacyTask=migrated.Tasks.Single(task=>task.Id==legacyTaskId);
+    Check(migrated.People.All(candidate=>candidate.Id!=legacy.Id)&&legacyTask.PersonId==""&&legacyTask.Status=="待执行"&&legacyTask.History.Count==2,
+     "首次打开 SQLite 会物理删除旧人员行，同时解除任务关联并保留历史");
+    store.Commit(snapshot=>Model.DeletePerson(snapshot,person.Id));
+    var saved=LocalWorkspace.Read(path);
+    var savedActive=saved.Tasks.Single(task=>task.Id==activeId);
+    var savedCompleted=saved.Tasks.Single(task=>task.Id==completedId);
+    Check(saved.People.Count==2&&saved.People.All(candidate=>candidate.Id!=person.Id)&&saved.Tasks.Count==data.Tasks.Count,
+     "物理删除人员后数据库中没有对应人员行，所有项目的任务都保留");
+    Check(savedActive.PersonId==""&&savedActive.Status=="待执行"&&!Model.IsCurrentGanttTask(savedActive)&&savedActive.Start==active.Start&&savedActive.End==active.End,
+     "删除负责人后执行中任务退回待执行，退出当前排期且保留计划日期");
+    Check(savedCompleted.PersonId==""&&savedCompleted.Status=="已完成"&&Model.IsCurrentGanttTask(savedCompleted)&&savedCompleted.History[1].PersonName==person.Name,
+     "跨项目的完成任务保留完成状态、历史计划及原负责人的时间线快照");
+    Check(savedActive.History[0].Before=="执行中"&&savedActive.History[0].Detail.Contains(person.Name)&&savedActive.History[1].At==active.History[0].At,
+     "负责人和排期变化写入独立时间线，原节点保留");
+    Fails(()=>store.Commit(snapshot=>Model.DeletePerson(snapshot,person.Id)),"重复删除拒绝保存");
+    Check(Store.Encode(saved).SequenceEqual(Store.Encode(LocalWorkspace.Read(path))),"重复删除后数据库及任务历史保持一致");
+   }
+   using(var reopened=new Store(directory)){
+    Check(reopened.Data.Tasks.Single(task=>task.Id==legacyTaskId).History.Count==2,"再次打开不会重复迁移或增加时间线节点");
+   }
+  }
   public static void Run(string folder){
    Directory.CreateDirectory(folder);string data=Path.Combine(folder,"local-data-"+Guid.NewGuid().ToString("N"));string originalId,chosenId,pendingId,originalStart;
    TaskExportTests.Run(folder,Check,Fails);
    GanttDragTests.Run(folder,Check,Fails);
    GanttExportTests.Run(folder,Check);
    VerifyTimelineNoteEdits(folder);
+   VerifyPersonDeletion(folder);
    Func<string,string,string,string,TaskItem> sortTask=(name,status,priority,at)=>new TaskItem{Name=name,Status=status,Priority=priority,History=String.IsNullOrEmpty(at)?new List<Change>():new List<Change>{new Change{Kind="创建任务",At=at,After=status}}};
    var sortStatuses=new[]{"已关闭","已完成","已暂停","待讨论","待执行","测试中","执行中"}.Select(s=>sortTask(s,s,"P0","2026-10-20T09:00:00+08:00")).ToList();
    Check(Model.OrderTaskList(sortStatuses).Select(t=>t.Status).SequenceEqual(new[]{"执行中","测试中","待执行","待讨论","已暂停","已完成","已关闭"}),"列表优先执行中、其次测试中，其余状态按工作优先顺序显示");
@@ -147,16 +191,18 @@ namespace LaoQin.ProgressManager {
    using(var missing=new Store(oldMissing)){Check(missing.RecoveryMessage.Length>0&&missing.Data.Tasks.Count==16,"migrate backup when legacy primary is missing");}
    string all=Path.Combine(folder,"全部数据.json"),sourceDir=Path.Combine(folder,"import-source"),targetDir=Path.Combine(folder,"import-target"),migratedDir=Path.Combine(folder,"migrated-data");byte[] sourceBytes;
    using(var source=new Store(sourceDir)){
-    source.Commit(d=>{var project=new Project{Id=Model.Id(),Name="第二个项目"};d.Projects.Add(project);d.CurrentProjectId=project.Id;d.People.Add(new Person{Id=Model.Id(),Name="历史人员",Deleted=true});var task=new TaskItem{Id=Model.Id(),ProjectId=project.Id,Name="额外项目任务",Status="待讨论",PersonId="",Start="",End="",Note="完整数据导入验证",InGantt=false};Model.Record(d,task,"创建任务","","跨电脑完整迁移");d.Tasks.Add(task);});source.Backup(all);sourceBytes=File.ReadAllBytes(all);
+    source.Commit(d=>{var project=new Project{Id=Model.Id(),Name="第二个项目"};d.Projects.Add(project);d.CurrentProjectId=project.Id;var legacyPerson=new Person{Id=Model.Id(),Name="历史人员",Deleted=true};d.People.Add(legacyPerson);var task=new TaskItem{Id=Model.Id(),ProjectId=project.Id,Name="额外项目任务",Status="待讨论",PersonId=legacyPerson.Id,Start="",End="",Note="完整数据导入验证",InGantt=false};Model.Record(d,task,"创建任务","","跨电脑完整迁移");d.Tasks.Add(task);});source.Backup(all);sourceBytes=File.ReadAllBytes(all);
     File.WriteAllBytes(Path.Combine(sourceDir,"data.json"),sourceBytes);
     using(var target=new Store(targetDir)){
      target.Commit(d=>d.Tasks[0].Name="目标电脑原有任务");string safety=target.ImportAll(all);
-     Check(target.Data.Projects.Count==2&&target.Data.Tasks.Count==17,"full import includes tasks across every project");Check(target.Data.People.Count==5&&target.Data.People.Any(p=>p.Deleted),"full import preserves historical people records");Check(target.Data.Tasks.Sum(t=>t.History.Count)==17&&target.Data.Tasks.Count(t=>t.InGantt)==5,"full import preserves complete histories and active schedules");Check(target.Data.Projects.First(p=>p.Id==target.Data.CurrentProjectId).Name=="第二个项目","full import retains active project");Check(Store.Decode(File.ReadAllBytes(safety)).Tasks[0].Name=="目标电脑原有任务","import creates independent complete pre-import backup");Check(Store.Encode(target.Data).SequenceEqual(Store.Encode(source.Data)),"complete export-import round-trip preserves every serialized field");
+     Check(target.Data.Projects.Count==2&&target.Data.Tasks.Count==17,"full import includes tasks across every project");Check(target.Data.People.Count==4&&target.Data.People.All(p=>!p.Deleted),"旧版备份中的已删除人员不会重新导入");Check(target.Data.Tasks.Sum(t=>t.History.Count)==18&&target.Data.Tasks.Count(t=>t.InGantt)==5,"导入保留所有既有历史和有效排期，仅补负责人变更记录");Check(target.Data.Projects.First(p=>p.Id==target.Data.CurrentProjectId).Name=="第二个项目","full import retains active project");Check(Store.Decode(File.ReadAllBytes(safety)).Tasks[0].Name=="目标电脑原有任务","import creates independent complete pre-import backup");
+     var imported=target.Data.Tasks.Single(t=>t.Name=="额外项目任务");
+     Check(imported.PersonId==""&&imported.Status=="待讨论"&&imported.History[1].PersonName=="历史人员"&&sourceBytes.SequenceEqual(File.ReadAllBytes(all)),"导入解绑旧负责人并保留任务历史及原备份内容");
      string invalid=Path.Combine(folder,"invalid-import.json");File.WriteAllText(invalid,"not-json");byte[] unchanged=Store.Encode(target.Data);Fails(()=>target.ImportAll(invalid),"invalid full import rejected");Check(unchanged.SequenceEqual(Store.Encode(target.Data))&&unchanged.SequenceEqual(Store.Encode(LocalWorkspace.Read(target.FilePath))),"invalid import leaves current data untouched");
     }
     Fails(()=>{using(var locked=new Store(migratedDir,sourceDir)){}},"legacy migration refuses a workspace still being edited");
    }
-   using(var migrated=new Store(migratedDir,sourceDir)){Check(migrated.Data.Tasks.Count==17&&migrated.RecoveryMessage.Length>0,"legacy workspace migrated on first launch");Check(sourceBytes.SequenceEqual(File.ReadAllBytes(Path.Combine(sourceDir,"data.json"))),"legacy migration leaves original data file untouched");}
+   using(var migrated=new Store(migratedDir,sourceDir)){Check(migrated.Data.Tasks.Count==17&&migrated.Data.People.Count==4&&migrated.RecoveryMessage.Length>0,"旧 JSON 工作区首次启动时迁移，旧删除人员不进入新库");Check(sourceBytes.SequenceEqual(File.ReadAllBytes(Path.Combine(sourceDir,"data.json"))),"legacy migration leaves original data file untouched");}
    var many=Model.Sample();many.Tasks.Clear();for(int i=0;i<3000;i++){var t=new TaskItem{Id=Model.Id(),ProjectId=many.CurrentProjectId,Name="大数据量任务 "+i,Status="待讨论",PersonId="",Start="",End="",Note="本地完整导入导出容量验证"};Model.Record(many,t,"创建任务","","");many.Tasks.Add(t);}Check(Store.Decode(Store.Encode(many)).Tasks.Count==3000,"large full-data round-trip with 3000 tasks and timelines");
    var invalidHistory=Model.Sample();invalidHistory.Tasks[0].History[0].At="invalid timestamp";Fails(()=>Store.Decode(Store.Encode(invalidHistory)),"reject imported timeline with invalid timestamp");
    string zeroDir=Path.Combine(folder,"zero-projects"),emptyFile=Path.Combine(folder,"零项目全部数据.json"),retainedId="";

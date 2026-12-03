@@ -21,3 +21,4 @@ Desktop.ini
 /obj/
 /server/bin/
 /server/obj/
+/server/appsettings.json

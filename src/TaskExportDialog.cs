@@ -37,6 +37,7 @@ namespace LaoQin.ProgressManager {
    return w.ShowDialog()==true?result:null;
   }
   internal static async Task ExportTasksAsync(Window owner,Store store,TaskQuery query){
+   if(!store.IsRoot)return;
    int count=query.Apply(store.Data).Count;if(count==0){MessageBox.Show(owner,"当前筛选条件下没有可导出的任务，请调整筛选条件。","导出任务 Excel",MessageBoxButton.OK,MessageBoxImage.Information);return;}
    TaskExportPreferences preferences=null;var columns=ChooseTaskExportColumns(owner,count,query.Summary(store.Data),store.Data.TaskExcelPreferences,p=>preferences=p);if(columns==null)return;
    var project=store.Data.Projects.First(p=>p.Id==query.ProjectId);

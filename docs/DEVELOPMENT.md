@@ -22,9 +22,25 @@
 
 输出文件名为 `LaoQinProgressManager.exe`。可以用 `-DotnetPath` 指定本机 .NET 10 SDK 的 `dotnet.exe`。
 
+团队服务是 `server/LaoQin.ProgressManager.Server.csproj`。使用 .NET 10 SDK 构建，按[团队工作区配置](CLOUD_SETUP.md)为服务准备 PostgreSQL 16 和账号表。桌面端正常启动后通过服务登录。
+
+## Linux 服务端打包
+
+用 PowerShell 7.4 或更新版本及 .NET 10 SDK，在仓库根目录运行下面的命令。
+
+```powershell
+pwsh -File .\build-linux.ps1
+```
+
+默认在 `release/` 生成 `LaoQinTeamServer-linux-x64-scripts.tar.gz` 和 `LaoQinTeamServer-centos7-x64.tar.gz`。只打标准包可加 `-Target Standard`，只打 CentOS 7 包可加 `-Target CentOS7`。可用 `-OutputPath` 指定发布目录，用 `-DotnetPath` 指定 SDK。
+
+CentOS 7 包需要打包机上的 7-Zip 命令行程序。`7z` 不在 PATH 时，用 `-SevenZipPath` 指定 `7z.exe`。脚本按 `server/linux/centos7/` 中的清单下载固定版本的 AlmaLinux RPM，也可用 `-RpmDirectory` 指向已有的同版本 RPM 目录。打包会核对 RPM 和展开文件的 SHA-256，归档保留对应源码地址及许可证，并验证包内文件、内容和 Linux 权限。
+
+更换 .NET 运行时、私有系统库或启动链路后，在 CentOS 7 上复验服务启动与关闭。部署命令见[团队工作区配置](CLOUD_SETUP.md)。
+
 ## 独立数据目录
 
-默认目录为 `%LOCALAPPDATA%\LaoQinProgress`。开发预览可使用独立数据：
+默认桌面配置目录为 `%LOCALAPPDATA%\LaoQinProgress`。开发预览可使用独立配置和备份目录，并连接隔离团队服务：
 
 ```powershell
 .\dist\LaoQinProgressManager.exe --data-dir .\qa\manual-demo

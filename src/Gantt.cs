@@ -22,6 +22,7 @@ namespace LaoQin.ProgressManager {
   const double StatusLegendInset=16,StatusLegendItemWidth=88,StatusLegendRowHeight=24;
   public AppData Data;public List<TaskItem> Tasks;public DateTime Start;public int Days;public bool GroupPeople=true;public bool ShowDetails {get{return TimelineTypes.Count>0;}}
   internal ISet<string> TimelineTypes {get;private set;}public Action<string> TaskClicked;
+  internal bool IsReadOnly {get;set;}
   public double TimelineWidth {get;private set;}
   List<BarHit> hits=new List<BarHit>();
   public GanttView(AppData data,List<TaskItem> tasks,DateTime start,int days,bool group,bool showDetails=false,IEnumerable<string> timelineTypes=null){Data=data;Tasks=tasks;Start=start.Date;Days=days;GroupPeople=group;TimelineTypes=showDetails?TaskTimelineTypes.Select(timelineTypes):new HashSet<string>();MinWidth=166+days*33;TimelineWidth=MinWidth;ResizeToContent();VerticalAlignment=VerticalAlignment.Top;SnapsToDevicePixels=true;InitializeDragging();}
@@ -33,7 +34,7 @@ namespace LaoQin.ProgressManager {
   public void SetTimelineWidth(double width){TimelineWidth=Math.Max(167,width);ResizeToContent();}
   public void ResizeToContent(){var ordered=Ordered();Width=RequiredWidth(ordered,Start,Days,TimelineWidth,ShowDetails);Height=MeasureHeight(Data,ordered,Start,Days,Width,false,ShowDetails,TimelineTypes);InvalidateVisual();}
   public static List<TaskItem> Order(AppData d,IEnumerable<TaskItem> tasks,bool people){return people?tasks.OrderBy(t=>Model.PersonName(d,t.PersonId)).ThenBy(t=>Model.IsDate(t.Start)&&Model.IsDate(t.End)?(Model.Parse(t.End)-Model.Parse(t.Start)).Days:Int32.MaxValue).ThenBy(t=>Array.IndexOf(Model.Statuses,t.Status)).ThenBy(t=>Array.IndexOf(Model.Priorities,t.Priority)).ThenBy(t=>Model.TaskPrefix(t.Name)).ThenBy(t=>t.Start).ThenBy(t=>t.Name).ToList():Model.OrderTasks(tasks).ToList();}
-  protected override void OnRender(DrawingContext c){base.OnRender(c);hits=Draw(c,Data,RenderTasks(),Start,Days,ActualWidth,false,"",1,1,GroupPeople,ShowDetails,TimelineWidth,TimelineTypes);DrawDragFeedback(c);}
+  protected override void OnRender(DrawingContext c){base.OnRender(c);hits=Draw(c,Data,RenderTasks(),Start,Days,ActualWidth,false,"",1,1,GroupPeople,ShowDetails,TimelineWidth,TimelineTypes,IsReadOnly);DrawDragFeedback(c);}
   static Brush TaskMarker{get{return Ui.B("#E4512B");}}
   internal static Brush WeekendFill{get{return Ui.B("#F5F6F8");}}
   // 甘特条使用独立配色：比周末底色更饱满，轮廓和条内时长保持清晰。
@@ -41,7 +42,7 @@ namespace LaoQin.ProgressManager {
   internal static Brush BarEdge(string status){return Ui.B(status=="执行中"?"#7384D9":status=="测试中"?"#4B96A8":status=="已完成"?"#559A7C":status=="待执行"?"#B78A47":status=="已暂停"?"#9E7DB7":status=="已关闭"?"#939CA8":"#8C9AAD");}
   internal static Brush BarInk(string status){return Ui.B(status=="执行中"?"#3343A5":status=="测试中"?"#145C70":status=="已完成"?"#22634E":status=="待执行"?"#815918":status=="已暂停"?"#61457F":"#46536A");}
   static void PriorityTag(DrawingContext c,string priority,double x,double y){c.DrawRoundedRectangle(Ui.PriorityFill(priority),null,new Rect(x,y,29,20),4,4);Text(c,priority,x+5,y+2,10,Ui.PriorityInk(priority),23,true);}
-  static FormattedText Paragraph(string text,double size,Brush brush,double maxWidth,bool bold=false){var f=new FormattedText(text??"",CultureInfo.GetCultureInfo("zh-CN"),FlowDirection.LeftToRight,new Typeface(new FontFamily("Microsoft YaHei UI"),FontStyles.Normal,bold?FontWeights.SemiBold:FontWeights.Normal,FontStretches.Normal),size,brush);f.MaxTextWidth=Math.Max(1,maxWidth);f.Trimming=TextTrimming.None;return f;}
+  static FormattedText Paragraph(string text,double size,Brush brush,double maxWidth,bool bold=false){var f=new FormattedText(text??"",CultureInfo.GetCultureInfo("zh-CN"),FlowDirection.LeftToRight,new Typeface(new FontFamily("Microsoft YaHei UI"),FontStyles.Normal,bold?FontWeights.SemiBold:FontWeights.Normal,FontStretches.Normal),size,brush,Ui.SystemPixelsPerDip);f.MaxTextWidth=Math.Max(1,maxWidth);f.Trimming=TextTrimming.None;return f;}
   const double DetailsInset=16,DetailsTop=40,DetailsCardGap=12,DetailsPadding=14,DetailsLineGap=5;
   static double DetailsWidth(double width){return Math.Max(1,Math.Min(880,width-2*DetailsInset));}
   // 预览与导出共用同一份纵向排版和换行测量。
@@ -108,7 +109,7 @@ namespace LaoQin.ProgressManager {
    // 末项为周末底色，窄画布按整项换行。
    return 16+(statusCount/columns+1)*StatusLegendRowHeight;
   }
-  static void DrawStatusLegend(DrawingContext context,List<string> statuses,double width,double top,bool document){
+  static void DrawStatusLegend(DrawingContext context,List<string> statuses,double width,double top,bool document,bool readOnly){
    int columns=StatusLegendColumns(width);
    for(int i=0;i<=statuses.Count;i++){
     double x=StatusLegendInset+i%columns*StatusLegendItemWidth;
@@ -124,7 +125,7 @@ namespace LaoQin.ProgressManager {
    if(document&&width-right>=360)
     Text(context,"生成于 "+DateTime.Now.ToString("yyyy.MM.dd HH:mm")+"  ·  所有日期均为自然日",width-360,top+8,10,Ui.Muted,344);
    else if(!document&&width-right>=220)
-    Text(context,"点击甘特条编辑任务与时间",width-220,top+8,11,Ui.Muted,200);
+    Text(context,readOnly?"点击甘特条查看任务详情":"点击甘特条编辑任务与时间",width-220,top+8,11,Ui.Muted,200);
   }
   static List<TaskLegendItem> NumberedTasks(List<TaskItem> visibleTasks){
    return visibleTasks.Select((task,i)=>new TaskLegendItem{Number=i+1,Task=task}).ToList();
@@ -148,7 +149,7 @@ namespace LaoQin.ProgressManager {
    }
   }
   static void Text(DrawingContext c,string text,double x,double y,double size,Brush brush,double maxWidth,bool bold=false){
-   if(maxWidth<=0)return;var f=new FormattedText(text??"",CultureInfo.GetCultureInfo("zh-CN"),FlowDirection.LeftToRight,new Typeface(new FontFamily("Microsoft YaHei UI"),FontStyles.Normal,bold?FontWeights.SemiBold:FontWeights.Normal,FontStretches.Normal),size,brush);f.MaxTextWidth=Math.Max(1,maxWidth);f.MaxLineCount=1;f.Trimming=TextTrimming.CharacterEllipsis;c.DrawText(f,new Point(x,y));
+   if(maxWidth<=0)return;var f=new FormattedText(text??"",CultureInfo.GetCultureInfo("zh-CN"),FlowDirection.LeftToRight,new Typeface(new FontFamily("Microsoft YaHei UI"),FontStyles.Normal,bold?FontWeights.SemiBold:FontWeights.Normal,FontStretches.Normal),size,brush,Ui.SystemPixelsPerDip);f.MaxTextWidth=Math.Max(1,maxWidth);f.MaxLineCount=1;f.Trimming=TextTrimming.CharacterEllipsis;c.DrawText(f,new Point(x,y));
   }
   static int LayoutRowCount(int tasks,bool document){return tasks==0?(document?1:4):tasks;}
   /// <summary>计算含状态图例和可选任务说明的甘特图总高度。</summary>
@@ -182,7 +183,7 @@ namespace LaoQin.ProgressManager {
   }
   internal static void DrawPeopleHeading(DrawingContext c){c.DrawRectangle(Brushes.White,null,new Rect(0,0,166,64));Text(c,"人员 / 任务",16,34,12,Ui.Muted,141);var pen=new Pen(Ui.Line,1);c.DrawLine(pen,new Point(0,64),new Point(166,64));c.DrawLine(pen,new Point(166,0),new Point(166,64));}
   internal static void DrawPerson(DrawingContext c,AppData data,List<TaskItem> tasks,TaskItem task,double y,bool group){string person=Model.PersonName(data,task.PersonId);c.DrawEllipse(Ui.BrandSoft,null,new Point(29,y+28),14,14);Text(c,person.Length>0?person.Substring(0,1):"人",23,y+19,12,Ui.Brand,19);Text(c,group?person:task.Name,52,y+12,13,Ui.Ink,107,true);Text(c,group?tasks.Count(t=>t.PersonId==task.PersonId)+" 项任务":person,52,y+34,11,Ui.Muted,107);}
-  public static List<BarHit> Draw(DrawingContext c,AppData data,List<TaskItem> tasks,DateTime start,int days,double width,bool document,string project,int page,int total,bool group=true,bool includeDetails=false,double timelineWidth=0,ISet<string> timelineTypes=null){
+  public static List<BarHit> Draw(DrawingContext c,AppData data,List<TaskItem> tasks,DateTime start,int days,double width,bool document,string project,int page,int total,bool group=true,bool includeDetails=false,double timelineWidth=0,ISet<string> timelineTypes=null,bool readOnly=false){
    const double label=166,row=TaskRowHeight,head=64;
    double top=document?76:0,rowsBottom=top+head+LayoutRowCount(tasks.Count,document)*row;
    var visibleTasks=TasksWithBars(tasks,start,days);
@@ -211,7 +212,7 @@ namespace LaoQin.ProgressManager {
     hits.Add(new BarHit{Rect=placement.Bar,Task=t,StartVisible=a>=0,EndVisible=b<=days});hits.Add(new BarHit{Rect=placement.Label,Task=t,IsLabel=true});
    }
    if(tasks.Count==0){Text(c,"还没有符合筛选条件的排期",label+35,top+110,16,Ui.Muted,width-label-70);Text(c,"请检查任务状态和计划日期，或点击“安排现有任务”。",label+35,top+145,12,Ui.Muted,width-label-70);}
-   DrawStatusLegend(c,statuses,width,rowsBottom,document);
+   DrawStatusLegend(c,statuses,width,rowsBottom,document,readOnly);
    if(includeDetails)DrawTaskDetails(c,legend,baseHeight,detailsWidth,pen);
    return hits;
   }

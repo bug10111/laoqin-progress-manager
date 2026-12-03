@@ -26,7 +26,10 @@ namespace LaoQin.ProgressManager {
    zoomText=Ui.Text("",11,Ui.Muted);zoomText.Name="GanttZoomValue";zoomText.Width=48;zoomText.TextAlignment=TextAlignment.Center;actions.Children.Add(zoomText);
    zoomIn=Ui.Button("＋",()=>SetZoom(Zoom*1.15,Scroll.ViewportWidth/2));zoomIn.Name="GanttZoomIn";zoomIn.ToolTip="放大时间轴 · Shift + 向上滚轮";zoomIn.Width=29;zoomIn.Padding=new Thickness(0,3,0,3);actions.Children.Add(zoomIn);
    var reset=Ui.Button("重置",()=>SetZoom(1,Scroll.ViewportWidth/2));reset.Name="GanttZoomReset";reset.ToolTip="恢复 100% 时间轴列宽";reset.Margin=new Thickness(8,0,0,0);reset.Padding=new Thickness(8,3,8,3);actions.Children.Add(reset);
-   var tip=Ui.Text("Shift + 单击多选 · Shift + 滚轮缩放",11,Ui.Muted);tip.Name="GanttSelectionHint";tip.Margin=new Thickness(0,0,12,0);toolbar.Children.Add(tip);Chart.SelectionChanged+=()=>{int count=0;foreach(var id in Chart.SelectedTaskIds)count++;tip.Text=count>0?"已选 "+count+" 项 · 拖中间一起移动 · Shift + 单击增减 · Esc 清空":"Shift + 单击多选 · Shift + 滚轮缩放";};var frame=new Border{Child=toolbar,BorderBrush=Ui.Line,BorderThickness=new Thickness(0,1,0,0)};SetDock(frame,Dock.Bottom);Children.Add(frame);
+   string hint=Chart.IsReadOnly?"Shift + 滚轮缩放":"Shift + 单击多选 · Shift + 滚轮缩放";
+   var tip=Ui.Text(hint,11,Ui.Muted);tip.Name="GanttSelectionHint";tip.Margin=new Thickness(0,0,12,0);toolbar.Children.Add(tip);
+   if(!Chart.IsReadOnly)Chart.SelectionChanged+=()=>{int count=0;foreach(var id in Chart.SelectedTaskIds)count++;tip.Text=count>0?"已选 "+count+" 项 · 拖中间一起移动 · Shift + 单击增减 · Esc 清空":hint;};
+   var frame=new Border{Child=toolbar,BorderBrush=Ui.Line,BorderThickness=new Thickness(0,1,0,0)};SetDock(frame,Dock.Bottom);Children.Add(frame);
    var layers=new Grid{ClipToBounds=true};layers.Children.Add(Scroll);People=new GanttFrozenPeople(Chart,Scroll);Panel.SetZIndex(People,1);layers.Children.Add(People);Header=new GanttFrozenHeader(Chart,Scroll);Panel.SetZIndex(Header,2);layers.Children.Add(Header);Children.Add(layers);
    Header.PreviewMouseWheel+=(s,e)=>{WheelOverHeader(e.Delta,Keyboard.Modifiers,e.GetPosition(Scroll).X);e.Handled=true;};
    People.PreviewMouseWheel+=(s,e)=>{WheelOverHeader(e.Delta,Keyboard.Modifiers,e.GetPosition(Scroll).X);e.Handled=true;};

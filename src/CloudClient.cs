@@ -11,6 +11,7 @@ using System.Reflection;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Npgsql;
 
@@ -18,7 +19,7 @@ namespace LaoQin.ProgressManager;
 
 internal sealed record CloudDatabaseTarget(string Database, string Table, string Server, bool TableExists, bool NeedsMigration);
 
-internal sealed class CloudClient
+internal sealed partial class CloudClient
 {
     internal const string Username = "admin";
     internal const string DatabaseName = "laoqin";
@@ -137,6 +138,7 @@ internal sealed class CloudClient
                 if (existing.Projects.Count != 0 || existing.People.Count != 0 || existing.Tasks.Count != 0 || existing.TaskExcelPreferences != null)
                     throw new InvalidOperationException("新工作区已经有数据，已停止自动迁移。");
                 var imported = WorkspaceJson.Decode(Encoding.UTF8.GetBytes(legacy.Json));
+                Model.RemoveDeletedPeople(imported);
                 await RelationalWorkspace.ApplyAsync(db, transaction, CloudRepository.Prefix, existing, imported).ConfigureAwait(false);
                 await CloudRepository.SetPasswordAsync(db, transaction, legacy.Hash).ConfigureAwait(false);
             }
@@ -204,12 +206,13 @@ internal sealed class CloudClient
         }
     }
 
-    private static async Task<T> WithConnectionAsync<T>(string connection, Func<NpgsqlConnection, Task<T>> action)
+    private static async Task<T> WithConnectionAsync<T>(string connection, Func<NpgsqlConnection, Task<T>> action,
+        CancellationToken cancellationToken = default)
     {
         try
         {
             await using var db = new NpgsqlConnection(connection);
-            await db.OpenAsync().ConfigureAwait(false);
+            await db.OpenAsync(cancellationToken).ConfigureAwait(false);
             return await action(db).ConfigureAwait(false);
         }
         catch (PostgresException error) when (error.SqlState == CloudRepository.UnrecognizedTableSqlState)
@@ -230,7 +233,7 @@ internal sealed class CloudClient
         }
         catch (PostgresException error) when (error.SqlState is PostgresErrorCodes.ForeignKeyViolation or PostgresErrorCodes.DeadlockDetected or PostgresErrorCodes.SerializationFailure)
         {
-            throw new InvalidOperationException("相关数据已被其他设备修改，保存未生效。请刷新后重试。", error);
+            throw new WorkspaceConflictException("相关数据已被其他设备修改，保存未生效。请刷新后重试。", error);
         }
         catch (PostgresException error)
         {
@@ -274,13 +277,13 @@ internal sealed class CloudClient
     }
 
     private static Task<T> WithWorkspaceAsync<T>(string connection, Func<NpgsqlConnection, NpgsqlTransaction, Task<T>> action,
-        IsolationLevel isolation = IsolationLevel.ReadCommitted) =>
+        IsolationLevel isolation = IsolationLevel.ReadCommitted, CancellationToken cancellationToken = default) =>
         WithConnectionAsync(connection, async db =>
         {
-            await using var transaction = await db.BeginTransactionAsync(isolation).ConfigureAwait(false);
+            await using var transaction = await db.BeginTransactionAsync(isolation, cancellationToken).ConfigureAwait(false);
             await RequireOwnedTableAsync(db, transaction).ConfigureAwait(false);
             return await action(db, transaction).ConfigureAwait(false);
-        });
+        }, cancellationToken);
 
     private static async Task RequireOwnedTableAsync(NpgsqlConnection db, NpgsqlTransaction transaction)
     {

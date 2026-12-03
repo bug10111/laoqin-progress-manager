@@ -6,10 +6,13 @@ using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Npgsql;
 
 namespace LaoQin.ProgressManager;
+
+internal sealed class WorkspaceConflictException(string message, Exception? cause = null) : InvalidOperationException(message, cause);
 
 internal static class RelationalWorkspace
 {
@@ -29,29 +32,38 @@ internal static class RelationalWorkspace
     private static readonly Table[] Tables = [Projects, People, Tasks, Timeline, Settings, Preferences];
     private sealed record Mutation(string Sql, object?[] Values);
 
-    internal static async Task<AppData> ReadAsync(DbConnection db, DbTransaction transaction, string prefix)
+    internal static async Task<AppData> ReadAsync(DbConnection db, DbTransaction transaction, string prefix,
+        string? personId = null, CancellationToken cancellationToken = default)
     {
         var data = new AppData { CurrentProjectId = "" };
         using var command = Command(db, transaction, string.Join(";\n",
-            Tables.Select(table => $"SELECT {table.Columns} FROM {prefix}{table.Name} ORDER BY {table.Sort}")));
-        using var rows = await command.ExecuteReaderAsync().ConfigureAwait(false);
+            Tables.Select(table => SelectRows(prefix, table, personId != null))));
+        if (personId != null)
+        {
+            var parameter = command.CreateParameter();
+            parameter.ParameterName = "@person";
+            parameter.DbType = DbType.String;
+            parameter.Value = personId;
+            command.Parameters.Add(parameter);
+        }
+        using var rows = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         await ReadRows(rows, r => data.Projects.Add(new Project {
             Id = r.GetString(0), StorageOrder = r.GetInt64(1), Name = r.GetString(2), Example = r.GetInt32(3) != 0
-        })).ConfigureAwait(false);
+        }), cancellationToken).ConfigureAwait(false);
         await ReadRows(rows, r => data.People.Add(new Person {
             Id = r.GetString(0), StorageOrder = r.GetInt64(1), Name = r.GetString(2), Deleted = r.GetInt32(3) != 0
-        })).ConfigureAwait(false);
+        }), cancellationToken).ConfigureAwait(false);
         await ReadRows(rows, r => data.Tasks.Add(new TaskItem {
             Id = r.GetString(0), StorageOrder = r.GetInt64(1), ProjectId = r.GetString(2), Name = r.GetString(3),
             Status = r.GetString(4), Priority = r.GetString(5), PersonId = Text(r, 6) ?? "", Start = Text(r, 7),
             End = Text(r, 8), Note = Text(r, 9), InGantt = r.GetInt32(10) != 0
-        })).ConfigureAwait(false);
+        }), cancellationToken).ConfigureAwait(false);
         var tasks = data.Tasks.ToDictionary(t => t.Id);
         await ReadRows(rows, r => tasks[r.GetString(1)].History.Add(new Change {
             StorageId = r.GetString(0), StorageOrder = r.GetInt64(2), At = r.GetString(3), Kind = Text(r, 4),
             Before = Text(r, 5), After = r.GetString(6), Priority = Text(r, 7), Name = Text(r, 8), PersonName = Text(r, 9),
             Start = Text(r, 10), End = Text(r, 11), Detail = Text(r, 12), Note = Text(r, 13)
-        })).ConfigureAwait(false);
+        }), cancellationToken).ConfigureAwait(false);
 
         var settingsCount = await ReadRows(rows, r => {
             data.StoredCurrentProjectId = Text(r, 1);
@@ -61,7 +73,7 @@ internal static class RelationalWorkspace
                 Order = r.GetInt32(3) == 0 ? null : [], Selected = r.GetInt32(4) == 0 ? null : [],
                 TimelineTypes = r.GetInt32(5) == 0 ? null : []
             };
-        }).ConfigureAwait(false);
+        }, cancellationToken).ConfigureAwait(false);
         if (settingsCount != 1) throw new InvalidOperationException("工作区数据库缺少设置记录。");
         await ReadRows(rows, r => {
             var preferences = data.TaskExcelPreferences;
@@ -71,19 +83,39 @@ internal static class RelationalWorkspace
             };
             if (list is null) throw new InvalidOperationException("工作区导出设置不完整。");
             list.Add(Text(r, 3)!);
-        }).ConfigureAwait(false);
+        }, cancellationToken).ConfigureAwait(false);
         Model.Check(data);
         return data;
     }
 
-    internal static async Task ApplyAsync(DbConnection db, DbTransaction transaction, string prefix, AppData before, AppData after)
+    private static string SelectRows(string prefix, Table table, bool member)
+    {
+        var columns = table.Columns;
+        var where = "";
+        if (member)
+        {
+            // 查询任务及其时间线时，直接以当前负责人限定结果。
+            if (table == People) where = " WHERE id = @person";
+            if (table == Tasks) where = " WHERE person_id = @person";
+            if (table == Timeline)
+                where = $" WHERE EXISTS (SELECT 1 FROM {prefix}{Tasks.Name} AS owned WHERE owned.id = task_id AND owned.person_id = @person)";
+            if (table == Settings) columns = "id, CAST(NULL AS text), 0, 0, 0, 0";
+            if (table == Preferences) where = " WHERE 1 = 0";
+        }
+        return $"SELECT {columns} FROM {prefix}{table.Name}{where} ORDER BY {table.Sort}";
+    }
+
+    internal static async Task ApplyAsync(DbConnection db, DbTransaction transaction, string prefix, AppData before, AppData after,
+        bool taskOnly = false, CancellationToken cancellationToken = default)
     {
         Model.Check(after);
         var oldRows = Rows(before, true);
         var newRows = Rows(after, false);
         var writes = new List<Mutation>();
+        int firstTable = taskOnly ? Array.IndexOf(Tables, Tasks) : 0;
+        int lastTable = taskOnly ? Array.IndexOf(Tables, Timeline) : Tables.Length - 1;
         // 先写父记录，再写子记录。删除反序且不级联，避免删掉其他电脑刚追加的记录。
-        for (var i = 0; i < Tables.Length; i++)
+        for (var i = firstTable; i <= lastTable; i++)
         {
             foreach (var (key, row) in newRows[i])
             {
@@ -93,11 +125,12 @@ internal static class RelationalWorkspace
                     writes.Add(Update(prefix, Tables[i], old, row));
             }
         }
-        for (var i = Tables.Length - 1; i >= 0; i--)
+        for (var i = lastTable; i >= firstTable; i--)
             foreach (var (key, row) in oldRows[i])
                 if (!newRows[i].ContainsKey(key))
                     writes.Add(Delete(prefix, Tables[i], row));
-        await ExecuteAsync(db, transaction, writes).ConfigureAwait(false);
+        await ExecuteAsync(db, transaction, writes, cancellationToken).ConfigureAwait(false);
+        if (taskOnly) return;
         after.StoredCurrentProjectId = NullIfEmpty(after.CurrentProjectId);
         after.HasStoredCurrentProjectId = true;
     }
@@ -158,11 +191,11 @@ internal static class RelationalWorkspace
     private static string? Text(DbDataReader reader, int index) => reader.IsDBNull(index) ? null : reader.GetString(index);
     private static string? NullIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
 
-    private static async Task<int> ReadRows(DbDataReader rows, Action<DbDataReader> read)
+    private static async Task<int> ReadRows(DbDataReader rows, Action<DbDataReader> read, CancellationToken cancellationToken)
     {
         int count = 0;
-        while (await rows.ReadAsync().ConfigureAwait(false)) { read(rows); count++; }
-        await rows.NextResultAsync().ConfigureAwait(false);
+        while (await rows.ReadAsync(cancellationToken).ConfigureAwait(false)) { read(rows); count++; }
+        await rows.NextResultAsync(cancellationToken).ConfigureAwait(false);
         return count;
     }
     private static Mutation Insert(string prefix, Table table, object?[] values)
@@ -182,7 +215,7 @@ internal static class RelationalWorkspace
     private static string Match(Table table) => "id=@p0 AND " + string.Join(" AND ",
         table.Fields.Skip(1).Select((field, i) => field + " IS NOT DISTINCT FROM " + Parameter(i + 1)));
     private static string Parameter(int number) => "@p" + number.ToString(System.Globalization.CultureInfo.InvariantCulture);
-    private static async Task ExecuteAsync(DbConnection db, DbTransaction tx, List<Mutation> writes)
+    private static async Task ExecuteAsync(DbConnection db, DbTransaction tx, List<Mutation> writes, CancellationToken cancellationToken)
     {
         if (db is NpgsqlConnection pg && tx is NpgsqlTransaction pgTx)
         {
@@ -196,7 +229,7 @@ internal static class RelationalWorkspace
                     AddParameters(command.Parameters, () => new NpgsqlParameter(), write.Values);
                     batch.BatchCommands.Add(command);
                 }
-                await batch.ExecuteNonQueryAsync().ConfigureAwait(false);
+                await batch.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
                 foreach (NpgsqlBatchCommand command in batch.BatchCommands)
                     if (command.Rows != 1) throw SaveConflict();
             }
@@ -206,10 +239,10 @@ internal static class RelationalWorkspace
         {
             using var command = Command(db, tx, write.Sql);
             AddParameters(command.Parameters, command.CreateParameter, write.Values);
-            if (await command.ExecuteNonQueryAsync().ConfigureAwait(false) != 1) throw SaveConflict();
+            if (await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false) != 1) throw SaveConflict();
         }
     }
-    private static InvalidOperationException SaveConflict() => new("这条数据已被其他设备修改或删除。请刷新云端数据后重试。");
+    private static WorkspaceConflictException SaveConflict() => new("这条数据已被其他设备修改或删除。请刷新云端数据后重试。");
     private static void AddParameters(DbParameterCollection parameters, Func<DbParameter> create, object?[] values)
     {
         for (var i = 0; i < values.Length; i++)
