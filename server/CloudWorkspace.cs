@@ -28,6 +28,14 @@ internal sealed partial class CloudClient
         return data;
     }, IsolationLevel.RepeatableRead, cancellationToken);
 
+    internal static Task<AppData> ReadClaimableDetailAsync(string connection, TeamAccount account, string projectId,
+        string id, CancellationToken cancellationToken) => WithWorkspaceAsync(connection, async (db, transaction) =>
+    {
+        await TeamAccounts.RequireSessionAsync(db, transaction, account, lockAccount: false, cancellationToken);
+        await ReadVersionAsync(db, transaction);
+        return await RelationalWorkspace.ReadAsync(db, transaction, CloudRepository.Prefix, account.PersonId, cancellationToken, id, projectId);
+    }, IsolationLevel.RepeatableRead, cancellationToken);
+
     internal static Task<TeamClaimableTask[]> ReadClaimableTeamTasksAsync(string connection, TeamAccount account,
         string projectId, CancellationToken cancellationToken) => WithWorkspaceAsync(connection, async (db, transaction) =>
     {

@@ -135,6 +135,24 @@ public sealed partial class Store
         return team.ResetPasswordAsync(personId);
     }
 
+    internal async Task<TaskItem> PreviewTaskAsync(string projectId, string id, CancellationToken cancellationToken = default)
+    {
+        var snapshot = await team.PreviewTaskAsync(projectId, id, cancellationToken);
+        return WorkspaceJson.Decode(snapshot.ReadBytes()).Tasks.Single(task => task.Id == id);
+    }
+
+    internal async Task<string> CreateTaskAsync(MemberTaskRequest request, CancellationToken cancellationToken = default)
+    {
+        await cloudGate.WaitAsync(cancellationToken);
+        try
+        {
+            var result = await team.CreateTaskAsync(request, cancellationToken);
+            UseTeamSnapshot(result.Workspace);
+            return result.Id;
+        }
+        finally { cloudGate.Release(); }
+    }
+
     internal Task<TeamClaimableTask[]> ReadClaimableTasksAsync(string projectId, CancellationToken cancellationToken = default) =>
         team.ReadClaimableTasksAsync(projectId, cancellationToken);
 

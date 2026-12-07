@@ -33,6 +33,7 @@ internal static class TeamEndpoints
         api.MapPost("/workspace/import", ImportAsync);
         api.MapGet("/workspace/export", ExportAsync);
         api.MapPost("/tasks", CreateTaskAsync);
+        api.MapGet("/tasks/claimable/{id}", PreviewTaskAsync);
         api.MapGet("/tasks/claimable", ReadClaimableTasksAsync);
         api.MapPost("/tasks/claim", ClaimTasksAsync);
         api.MapPut("/tasks/{id}/status", SetTaskStatusAsync);
@@ -134,12 +135,16 @@ internal static class TeamEndpoints
         return await workspaces.ReadAsync(account, context.RequestAborted);
     }
 
-    private static async Task<IResult> CreateTaskAsync(HttpContext context, TeamSessions sessions)
+    private static async Task<CreatedMemberTask> CreateTaskAsync(MemberTaskRequest request, HttpContext context, TeamSessions sessions, TeamWorkspaces workspaces)
     {
         var account = await sessions.RequireAsync(context);
-        throw account.IsRoot
-            ? TeamFault.Invalid("请使用工作区管理方式创建任务。")
-            : TeamFault.Forbidden("只有 root 可以创建任务，请接取现有任务。");
+        return await workspaces.CreateTaskAsync(account, request, context.RequestAborted);
+    }
+
+    private static async Task<TeamWorkspace> PreviewTaskAsync(string id, string projectId, HttpContext context, TeamSessions sessions, TeamWorkspaces workspaces)
+    {
+        var account = await sessions.RequireAsync(context);
+        return await workspaces.PreviewTaskAsync(account, projectId, id, context.RequestAborted);
     }
 
     private static async Task<TeamClaimableTask[]> ReadClaimableTasksAsync(string? projectId, HttpContext context,

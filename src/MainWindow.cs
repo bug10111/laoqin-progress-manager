@@ -1,4 +1,4 @@
-﻿// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 老秦进度管理软件贡献者
 
 using System;
@@ -139,7 +139,20 @@ namespace LaoQin.ProgressManager {
     }
    }
    if(store.IsRoot)actions.Children.Add(Ui.ButtonAsync(project==null?"＋ 新建项目":"＋ 新建任务",this,NewTaskOrProjectAsync,true));
-   else if(project!=null)actions.Children.Add(Ui.ButtonAsync("接取任务",this,ClaimTasksAsync,true));
+   else if(project!=null){
+    var create=Ui.Button("创建任务",()=>{
+     var id=Dialogs.CreateMemberTask(this,store,ProjectId);
+     if(id==null)return;
+     var task=store.Data.Tasks.First(t=>t.Id==id);
+     gantt=true;statusFilters.Add(task.Status);viewStart=Model.Parse(task.Start);
+     days=Math.Min(days,(DateTime.MaxValue.Date-viewStart).Days+1);
+     chartSelection=new HashSet<string>{id};chartHorizontalOffset=0;
+     chartVerticalOffset=Math.Max(0,ChartTasks().FindIndex(row=>row.Id==id))*GanttView.TaskRowHeight;
+     Refresh();
+    });
+    create.Margin=new Thickness(0,0,8,0);actions.Children.Add(create);
+    actions.Children.Add(Ui.ButtonAsync("接取任务",this,ClaimTasksAsync,true));
+   }
    head.Children.Add(actions);
    var titles=Ui.Stack();titles.Children.Add(Ui.Text(project==null?"我的工作区":"项目排期",28,null,true));
    string subtitle=project==null?(store.IsRoot?"创建项目，开始安排任务与人员。":"等待管理员创建项目。")

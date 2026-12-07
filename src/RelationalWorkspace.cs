@@ -33,11 +33,11 @@ internal static class RelationalWorkspace
     private sealed record Mutation(string Sql, object?[] Values);
 
     internal static async Task<AppData> ReadAsync(DbConnection db, DbTransaction transaction, string prefix,
-        string? personId = null, CancellationToken cancellationToken = default)
+        string? personId = null, CancellationToken cancellationToken = default, string? previewId = null, string? projectId = null)
     {
         var data = new AppData { CurrentProjectId = "" };
         using var command = Command(db, transaction, string.Join(";\n",
-            Tables.Select(table => SelectRows(prefix, table, personId != null))));
+            Tables.Select(table => SelectRows(prefix, table, personId != null, previewId != null))));
         if (personId != null)
         {
             var parameter = command.CreateParameter();
@@ -45,6 +45,16 @@ internal static class RelationalWorkspace
             parameter.DbType = DbType.String;
             parameter.Value = personId;
             command.Parameters.Add(parameter);
+        }
+        if (previewId != null)
+        {
+            foreach (var entry in new[] { ("@task", previewId), ("@project", projectId!) })
+            {
+                var parameter = command.CreateParameter();
+                parameter.ParameterName = entry.Item1;
+                parameter.Value = entry.Item2;
+                command.Parameters.Add(parameter);
+            }
         }
         using var rows = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
         await ReadRows(rows, r => data.Projects.Add(new Project {
@@ -88,7 +98,7 @@ internal static class RelationalWorkspace
         return data;
     }
 
-    private static string SelectRows(string prefix, Table table, bool member)
+    private static string SelectRows(string prefix, Table table, bool member, bool preview)
     {
         var columns = table.Columns;
         var where = "";
@@ -99,6 +109,13 @@ internal static class RelationalWorkspace
             if (table == Tasks) where = " WHERE person_id = @person";
             if (table == Timeline)
                 where = $" WHERE EXISTS (SELECT 1 FROM {prefix}{Tasks.Name} AS owned WHERE owned.id = task_id AND owned.person_id = @person)";
+            if (preview)
+            {
+                const string candidate = "id = @task AND project_id = @project AND person_id IS NULL AND status = '待执行'";
+                if (table == Projects) where = " WHERE id = @project";
+                if (table == Tasks) where = " WHERE " + candidate;
+                if (table == Timeline) where = $" WHERE task_id IN (SELECT id FROM {prefix}{Tasks.Name} WHERE {candidate})";
+            }
             if (table == Settings) columns = "id, CAST(NULL AS text), 0, 0, 0, 0";
             if (table == Preferences) where = " WHERE 1 = 0";
         }

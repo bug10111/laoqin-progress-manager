@@ -47,6 +47,38 @@ internal sealed class TeamWorkspaces(string connection)
         return Snapshot(data);
     }
 
+    internal async Task<CreatedMemberTask> CreateTaskAsync(TeamAccount account, MemberTaskRequest request, CancellationToken cancellationToken)
+    {
+        RequireTaskClaimant(account);
+        var name = RequiredText(request.Name?.Trim(), "任务名称", MaximumTaskNameLength);
+        if (!Model.IsDate(request.Start) || !Model.IsDate(request.End) || String.CompareOrdinal(request.Start, request.End) > 0)
+            throw TeamFault.Invalid("请选择正确、完整的计划起止日期。");
+        if (!Model.Priorities.Contains(request.Priority) || request.Note?.Length > Model.ChangeNoteMaxLength)
+            throw TeamFault.Invalid("优先级或备注无效。");
+
+        var id = Model.Id();
+        var data = await CloudClient.WriteTeamWorkspaceAsync(connection, account, before =>
+        {
+            if (!before.Projects.Any(project => project.Id == request.ProjectId))
+                throw TeamFault.Invalid("项目不存在。");
+            var after = before.Copy();
+            var task = new TaskItem { Id = id, Name = name, ProjectId = request.ProjectId, PersonId = account.PersonId,
+                Status = "待执行", Priority = request.Priority, Start = request.Start, End = request.End, InGantt = true };
+            after.Tasks.Add(task);
+            Model.Record(after, task, "创建任务", "", "", request.Note);
+            return after;
+        }, false, cancellationToken, taskOnly: true);
+        return new CreatedMemberTask(id, Snapshot(data));
+    }
+
+    internal async Task<TeamWorkspace> PreviewTaskAsync(TeamAccount account, string projectId, string id, CancellationToken cancellationToken)
+    {
+        RequireTaskClaimant(account);
+        var data = await CloudClient.ReadClaimableDetailAsync(connection, account, projectId, id, cancellationToken);
+        if (data.Tasks.Count != 1) throw TeamFault.Invalid("该任务已不可接取。");
+        return Snapshot(data);
+    }
+
     internal Task<TeamClaimableTask[]> ReadClaimableTasksAsync(TeamAccount account, string? projectId,
         CancellationToken cancellationToken)
     {

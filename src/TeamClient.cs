@@ -117,6 +117,12 @@ internal sealed class TeamClient : IDisposable
     internal Task<TeamWorkspace> ExportAsync(CancellationToken cancellationToken = default) =>
         RequestAsync<TeamWorkspace>(HttpMethod.Get, "api/workspace/export", null, cancellationToken);
 
+    internal Task<TeamWorkspace> PreviewTaskAsync(string projectId, string id, CancellationToken cancellationToken) =>
+        RequestAsync<TeamWorkspace>(HttpMethod.Get, $"api/tasks/claimable/{Uri.EscapeDataString(id)}?projectId={Uri.EscapeDataString(projectId)}", null, cancellationToken);
+
+    internal Task<CreatedMemberTask> CreateTaskAsync(MemberTaskRequest request, CancellationToken cancellationToken) =>
+        RequestAsync<CreatedMemberTask>(HttpMethod.Post, "api/tasks", request, cancellationToken);
+
     internal Task<TeamClaimableTask[]> ReadClaimableTasksAsync(string projectId, CancellationToken cancellationToken = default) =>
         RequestAsync<TeamClaimableTask[]>(HttpMethod.Get, $"api/tasks/claimable?projectId={Uri.EscapeDataString(projectId)}", null, cancellationToken);
 

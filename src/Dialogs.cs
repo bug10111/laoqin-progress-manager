@@ -93,6 +93,28 @@ namespace LaoQin.ProgressManager {
    w.Content=new ScrollViewer{Content=p,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};return w.ShowDialog()==true;
   }
 
+  internal static string CreateMemberTask(Window owner,Store store,string projectId){
+   var window=Ui.Dialog(owner,"创建任务",500);
+   var panel=Ui.Stack();panel.Margin=new Thickness(24);
+   var name=new TextBox{MaxLength=500};Ui.Label(panel,"任务名称",name);
+   var priority=Ui.PriorityPicker(new ComboBox{ItemsSource=Model.Priorities,SelectedItem="P0"});
+   Ui.Label(panel,"优先级",priority);
+   Ui.Label(panel,"负责人",Ui.Text(Model.PersonName(store.Data,store.PersonId)));
+   var dates=new DateRangePicker("","");Ui.Label(panel,"计划时间（必填）",dates);
+   var note=ChangeNoteField(panel,"备注（选填）");
+   string id=null;
+   FooterAsync(panel,window,async ()=>{
+    if(String.IsNullOrWhiteSpace(name.Text))throw new InvalidOperationException("请输入任务名称。");
+    if(!dates.Start.HasValue||!dates.End.HasValue||dates.Start>dates.End)
+     throw new InvalidOperationException("请选择正确、完整的计划起止日期。");
+    var request=new MemberTaskRequest(projectId,name.Text.Trim(),(string)priority.SelectedItem,
+     Model.Date(dates.Start.Value),Model.Date(dates.End.Value),note.Text);
+    id=await store.CreateTaskAsync(request);
+    window.DialogResult=true;
+   },"创建任务");
+   window.Content=panel;return window.ShowDialog()==true?id:null;
+  }
+
   internal static async Task<bool> ClaimTasksAsync(Window owner,Store store,string projectId){
    var tasks=await store.ReadClaimableTasksAsync(projectId);
    if(tasks.Length==0){
@@ -103,6 +125,10 @@ namespace LaoQin.ProgressManager {
    var window=Ui.Dialog(owner,"接取任务",480);
    var panel=Ui.Stack();panel.Margin=new Thickness(24);
    var picker=new MultiPicker("可接取任务",tasks.Select(t=>new Choice{Id=t.Id,Label=t.Name}),Array.Empty<string>(),true);
+   picker.PreviewChoiceAsync=async id=>{
+    var candidate=await store.PreviewTaskAsync(projectId,id);
+    Detail(window,store,id,false,preview:candidate);
+   };
    panel.Children.Add(picker);
    var notice=Ui.Text("",12,Ui.Muted);notice.Margin=new Thickness(0,8,0,0);notice.Visibility=Visibility.Collapsed;
    panel.Children.Add(notice);
@@ -287,15 +313,15 @@ namespace LaoQin.ProgressManager {
   public static bool Detail(Window owner,Store store,string id){
    return Detail(owner,store,id,false);
   }
-  internal static bool Detail(Window owner,Store store,string id,bool timelineOnly,bool allowRename=false){
+  internal static bool Detail(Window owner,Store store,string id,bool timelineOnly,bool allowRename=false,TaskItem preview=null){
    bool changed=false;bool reopen;
    do{
-    reopen=false;var t=store.Data.Tasks.FirstOrDefault(x=>x.Id==id);if(t==null)return changed;
+    reopen=false;var t=preview??store.Data.Tasks.FirstOrDefault(x=>x.Id==id);if(t==null)return changed;
     var w=Ui.Dialog(owner,(timelineOnly?"任务时间线 · ":"任务详情 · ")+t.Name,720);w.SizeToContent=SizeToContent.Manual;w.Height=790;w.MaxHeight=Math.Min(850,SystemParameters.WorkArea.Height-50);w.ResizeMode=ResizeMode.CanResize;w.MinWidth=620;w.MinHeight=520;
     var main=new DockPanel{Margin=new Thickness(24)};
     var footer=new Grid();footer.ColumnDefinitions.Add(new ColumnDefinition());footer.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});DockPanel.SetDock(footer,Dock.Bottom);footer.Margin=new Thickness(0,16,0,0);
     var actions=Ui.Stack(true);actions.HorizontalAlignment=HorizontalAlignment.Right;
-    if(!timelineOnly&&store.IsRoot){
+    if(preview==null&&!timelineOnly&&store.IsRoot){
      var add=Ui.Button("＋ 追加需求",()=>{if(AppendRequirement(w,store,id)){changed=true;reopen=true;w.Close();}},true);add.HorizontalAlignment=HorizontalAlignment.Left;Grid.SetColumn(add,0);footer.Children.Add(add);
      var del=Ui.ButtonAsync("删除任务",w,async ()=>{
       if(MessageBox.Show(w,"删除任务“"+t.Name+"”及其时间线？","删除确认",MessageBoxButton.OKCancel,MessageBoxImage.Warning)!=MessageBoxResult.OK)return;
@@ -304,7 +330,7 @@ namespace LaoQin.ProgressManager {
       w.Close();
      });del.Foreground=Ui.Muted;del.Margin=new Thickness(0,0,8,0);actions.Children.Add(del);
      var edit=Ui.Button("编辑任务",()=>{if(TaskEditor(w,store,id)){changed=true;w.Close();}});edit.Margin=new Thickness(0,0,8,0);actions.Children.Add(edit);
-    }else if(!timelineOnly){
+    }else if(preview==null&&!timelineOnly){
      var status=Ui.Button("更新状态",()=>{if(!TeamDialogs.EditTaskStatus(w,store,id))return;changed=true;w.Close();});
      status.Margin=new Thickness(0,0,8,0);actions.Children.Add(status);
     }
@@ -331,27 +357,27 @@ namespace LaoQin.ProgressManager {
     var scroll=new ScrollViewer{Content=content,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
     Action markChanged=()=>changed=true;
     Button appendNote=null;
-    if(timelineOnly||!store.IsRoot){
+    if(preview==null&&(timelineOnly||!store.IsRoot)){
      appendNote=Ui.Button("追加备注",()=>{
       if(!AppendTimelineText(w,store,id,false))return;
 
       // 保持当前窗口打开，追加成功后定位到新记录。
       markChanged();
-      RenderTimeline(w,timeline,store,id,markChanged,appendNote);
+      RenderTimeline(w,timeline,store,id,markChanged,appendNote,preview:preview);
       scroll.ScrollToBottom();
      },true);
      appendNote.Margin=new Thickness(0,0,8,0);
      actions.Children.Add(appendNote);
     }
     actions.Children.Add(Ui.Button("关闭",()=>w.Close()));Grid.SetColumn(actions,1);footer.Children.Add(actions);main.Children.Add(footer);
-    RenderTimeline(w,timeline,store,id,markChanged,appendNote);
+    RenderTimeline(w,timeline,store,id,markChanged,appendNote,preview:preview);
     main.Children.Add(scroll);w.Content=main;w.ShowDialog();
    }while(reopen);
    return changed;
   }
 
-   static void RenderTimeline(Window owner,Panel panel,Store store,string taskId,Action onSaved,Button appendNote,int? focusPosition=null){
-    var task=store.Data.Tasks.First(t=>t.Id==taskId);
+   static void RenderTimeline(Window owner,Panel panel,Store store,string taskId,Action onSaved,Button appendNote,int? focusPosition=null,TaskItem preview=null){
+    var task=preview??store.Data.Tasks.First(t=>t.Id==taskId);
     var history=Model.TimelineEntries(task);
     string revision=store.TeamRevision;
     panel.Children.Clear();
@@ -364,7 +390,7 @@ namespace LaoQin.ProgressManager {
     int distance=int.MaxValue;
     for(int i=0;i<history.Count;i++){
      int position=i;
-     Func<string,Task> saveNote=store.IsRoot||history[i].Kind!="需求追加"?async note=>{
+     Func<string,Task> saveNote=preview==null&&(store.IsRoot||history[i].Kind!="需求追加")?async note=>{
       await store.EditTaskNoteAsync(taskId,position,note,revision);
       onSaved();
       RenderTimeline(owner,panel,store,taskId,onSaved,appendNote,position);
