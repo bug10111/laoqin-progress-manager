@@ -33,7 +33,7 @@ internal sealed record TeamWorkspace(string Revision, JsonElement Data)
     }
 }
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-internal sealed record MemberTaskRequest(string ProjectId, string Name, string Priority, string Start, string End, string? Note);
+internal sealed record MemberTaskRequest(string ProjectId, string Name, string Priority, string Start, string End, string? Note, string? Status = null);
 internal sealed record CreatedMemberTask(string Id, TeamWorkspace Workspace);
 internal sealed record TeamClaimableTask(string Id, string Name);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]

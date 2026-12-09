@@ -99,6 +99,8 @@ namespace LaoQin.ProgressManager {
    var name=new TextBox{MaxLength=500};Ui.Label(panel,"任务名称",name);
    var priority=Ui.PriorityPicker(new ComboBox{ItemsSource=Model.Priorities,SelectedItem="P0"});
    Ui.Label(panel,"优先级",priority);
+   var status=new ComboBox{ItemsSource=Model.Statuses,SelectedItem="待执行"};
+   Ui.Label(panel,"任务状态",status);
    Ui.Label(panel,"负责人",Ui.Text(Model.PersonName(store.Data,store.PersonId)));
    var dates=new DateRangePicker("","");Ui.Label(panel,"计划时间（必填）",dates);
    var note=ChangeNoteField(panel,"备注（选填）");
@@ -108,7 +110,7 @@ namespace LaoQin.ProgressManager {
     if(!dates.Start.HasValue||!dates.End.HasValue||dates.Start>dates.End)
      throw new InvalidOperationException("请选择正确、完整的计划起止日期。");
     var request=new MemberTaskRequest(projectId,name.Text.Trim(),(string)priority.SelectedItem,
-     Model.Date(dates.Start.Value),Model.Date(dates.End.Value),note.Text);
+     Model.Date(dates.Start.Value),Model.Date(dates.End.Value),note.Text,(string)status.SelectedItem);
     id=await store.CreateTaskAsync(request);
     window.DialogResult=true;
    },"创建任务");

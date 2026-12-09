@@ -51,6 +51,8 @@ internal sealed class TeamWorkspaces(string connection)
     {
         RequireTaskClaimant(account);
         var name = RequiredText(request.Name?.Trim(), "任务名称", MaximumTaskNameLength);
+        // 旧客户端未传状态时沿用原有初始状态；新请求必须使用现有状态集合。
+        var status = request.Status is null ? "待执行" : ValidStatus(request.Status);
         if (!Model.IsDate(request.Start) || !Model.IsDate(request.End) || String.CompareOrdinal(request.Start, request.End) > 0)
             throw TeamFault.Invalid("请选择正确、完整的计划起止日期。");
         if (!Model.Priorities.Contains(request.Priority) || request.Note?.Length > Model.ChangeNoteMaxLength)
@@ -63,7 +65,7 @@ internal sealed class TeamWorkspaces(string connection)
                 throw TeamFault.Invalid("项目不存在。");
             var after = before.Copy();
             var task = new TaskItem { Id = id, Name = name, ProjectId = request.ProjectId, PersonId = account.PersonId,
-                Status = "待执行", Priority = request.Priority, Start = request.Start, End = request.End, InGantt = true };
+                Status = status, Priority = request.Priority, Start = request.Start, End = request.End, InGantt = true };
             after.Tasks.Add(task);
             Model.Record(after, task, "创建任务", "", "", request.Note);
             return after;
