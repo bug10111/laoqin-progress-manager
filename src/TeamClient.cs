@@ -105,6 +105,11 @@ internal sealed class TeamClient : IDisposable
     internal Task<TeamWorkspace> ReadAsync(CancellationToken cancellationToken = default) =>
         RequestAsync<TeamWorkspace>(HttpMethod.Get, "api/workspace", null, cancellationToken);
 
+    internal async Task HeartbeatAsync(CancellationToken cancellationToken = default)
+    {
+        using var response = await SendAsync(HttpMethod.Get, "api/auth/heartbeat", null, cancellationToken).ConfigureAwait(false);
+    }
+
     internal Task<TeamWorkspace> SaveAsync(TeamWorkspace workspace, CancellationToken cancellationToken = default) =>
         RequestAsync<TeamWorkspace>(HttpMethod.Put, "api/workspace", workspace, cancellationToken);
 

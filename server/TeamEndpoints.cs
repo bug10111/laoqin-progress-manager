@@ -27,6 +27,7 @@ internal static class TeamEndpoints
         api.MapPost("/auth/login", LoginAsync).RequireRateLimiting("auth");
         api.MapPut("/auth/password", ChangePasswordAsync).RequireRateLimiting("auth");
         api.MapPost("/auth/logout", Logout);
+        api.MapGet("/auth/heartbeat", HeartbeatAsync);
         api.MapGet("/workspace", ReadAsync);
         api.MapPut("/workspace", SaveAsync);
         api.MapPost("/workspace/clean-deleted-people", CleanDeletedPeopleAsync);
@@ -50,6 +51,13 @@ internal static class TeamEndpoints
         return account is null
             ? throw new TeamFault(StatusCodes.Status401Unauthorized, "账号或密码不正确。")
             : sessions.Start(account);
+    }
+
+    private static async Task<IResult> HeartbeatAsync(HttpContext context, TeamSessions sessions)
+    {
+        // 会话校验会查询账号表，供客户端用轻量请求保持团队服务与数据库链路活跃。
+        await sessions.RequireAsync(context);
+        return Results.NoContent();
     }
 
     private static async Task<TeamLoginResponse> ChangePasswordAsync(TeamPasswordRequest request, HttpContext context,

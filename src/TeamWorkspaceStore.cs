@@ -117,6 +117,8 @@ public sealed partial class Store
 
     internal Task LogoutTeamAsync() => team.LogoutAsync();
 
+    internal Task HeartbeatTeamAsync(CancellationToken cancellationToken) => team.HeartbeatAsync(cancellationToken);
+
     internal Task<string> GetAccountAsync(string personId)
     {
         RequireRoot();

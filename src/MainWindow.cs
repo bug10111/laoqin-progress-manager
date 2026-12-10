@@ -3,7 +3,9 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
@@ -24,9 +26,27 @@ namespace LaoQin.ProgressManager {
   TextBlock saveStatusText;
   bool cloudActionsExpanded;
   readonly Store store;
+  readonly CancellationTokenSource heartbeatCancellation=new CancellationTokenSource();
+  DispatcherTimer heartbeatTimer;
+  bool heartbeatRunning,heartbeatFailureLogged,heartbeatStopped;
   internal event Action SignedOut;
   Grid frame;Grid body;GanttViewport currentChartViewport;double chartZoom=1,chartHorizontalOffset,chartVerticalOffset;EntityPicker projectPicker;GanttView currentChart;MultiPicker timelineTypesPicker;Button ganttTabButton;double taskScrollOffset;bool gantt=true,groupPeople=true;string listSearch="";HashSet<string> listStatuses=new HashSet<string>(Model.Statuses),listPriorities=new HashSet<string>(Model.Priorities);int taskPage=1;const int TasksPerPage=20;HashSet<string> chartSelection=new HashSet<string>();HashSet<string> statusFilters=new HashSet<string>{"执行中"};DateTime viewStart=Model.Monday(DateTime.Today);int days=14;readonly HashSet<string> timelineTypes=new HashSet<string>();
-  public MainWindow(Store s){store=s;gantt=store.IsRoot;Title="老秦进度管理软件";Width=Math.Min(1380,SystemParameters.WorkArea.Width-60);Height=Math.Min(920,SystemParameters.WorkArea.Height-60);MinWidth=1040;MinHeight=720;WindowStartupLocation=WindowStartupLocation.CenterScreen;WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.CanResize;WindowChrome.SetWindowChrome(this,new WindowChrome{CaptionHeight=38,ResizeBorderThickness=new Thickness(6),GlassFrameThickness=new Thickness(0),CornerRadius=new CornerRadius(10)});PreviewKeyDown+=Key;Refresh();}
+  public MainWindow(Store s){store=s;gantt=store.IsRoot;Title="老秦进度管理软件";Width=Math.Min(1380,SystemParameters.WorkArea.Width-60);Height=Math.Min(920,SystemParameters.WorkArea.Height-60);MinWidth=1040;MinHeight=720;WindowStartupLocation=WindowStartupLocation.CenterScreen;WindowStyle=WindowStyle.None;ResizeMode=ResizeMode.CanResize;WindowChrome.SetWindowChrome(this,new WindowChrome{CaptionHeight=38,ResizeBorderThickness=new Thickness(6),GlassFrameThickness=new Thickness(0),CornerRadius=new CornerRadius(10)});PreviewKeyDown+=Key;Refresh();if(store.IsTeam){heartbeatTimer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(10)};heartbeatTimer.Tick+=HeartbeatTick;Loaded+=(sender,args)=>heartbeatTimer.Start();}Closed+=(sender,args)=>{heartbeatStopped=true;heartbeatTimer?.Stop();heartbeatCancellation.Cancel();heartbeatCancellation.Dispose();};}
+  async void HeartbeatTick(object sender,EventArgs args){
+   if(heartbeatStopped||heartbeatRunning)return;
+   heartbeatRunning=true;
+   try{
+    await store.HeartbeatTeamAsync(heartbeatCancellation.Token);
+    heartbeatFailureLogged=false;
+   }
+   catch(OperationCanceledException) when(heartbeatStopped){}
+   catch(Exception error){
+    // 连续故障只记一次；下一轮继续探测，成功后重新开放故障记录。
+    if(!heartbeatFailureLogged)Trace.TraceWarning("团队连接心跳失败：{0}",error.GetType().Name);
+    heartbeatFailureLogged=true;
+   }
+   finally{heartbeatRunning=false;}
+  }
   string ProjectId=>!store.IsRoot&&store.Data.Projects.Any(p=>p.Id==memberProjectId)?memberProjectId:store.Data.CurrentProjectId;
   List<TaskItem> ProjectTasks(){return store.Data.Tasks.Where(t=>t.ProjectId==ProjectId).ToList();}
   List<TaskItem> ChartTasks(){
