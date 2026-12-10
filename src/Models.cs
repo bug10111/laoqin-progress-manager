@@ -56,6 +56,7 @@ namespace LaoQin.ProgressManager {
   };
  }
  public static class Model {
+  internal const string RootDisplayName="老秦";
   internal const int ChangeNoteMaxLength=50000;
   public static readonly string[] Priorities = { "P0", "P1", "P2", "P3" };
   public static IOrderedEnumerable<TaskItem> OrderTasks(IEnumerable<TaskItem> tasks) { return tasks.OrderBy(t=>Array.IndexOf(Statuses,t.Status)).ThenBy(t=>Array.IndexOf(Priorities,t.Priority)).ThenBy(t=>TaskPrefix(t.Name)).ThenBy(t=>t.Start).ThenBy(t=>t.Name); }
@@ -108,6 +109,12 @@ namespace LaoQin.ProgressManager {
   internal static string ChangeLine(string field,string before,string after){
    return before==after?"":field+"："+(String.IsNullOrEmpty(before)?"无":before)+" → "+(String.IsNullOrEmpty(after)?"无":after);
   }
+  internal static string DisplayTimelineDetail(string detail){
+   if(String.IsNullOrEmpty(detail)||!detail.EndsWith("操作人：root",StringComparison.Ordinal))return detail??"";
+   int actorStart=detail.Length-"操作人：root".Length;
+   // 只替换独立的操作人行，保留备注和其他明细里的账号原文。
+   return actorStart==0||detail[actorStart-1]=='\n'?detail.Substring(0,detail.Length-"root".Length)+RootDisplayName:detail;
+  }
   internal static string TimelineDetails(Change entry){
    var lines=new List<string>();
    if(!String.IsNullOrEmpty(entry.After)){
@@ -120,7 +127,7 @@ namespace LaoQin.ProgressManager {
     lines.Add("计划时间："+(IsDate(entry.Start)?entry.Start+" — "+entry.End:"尚未安排"));
    }
    if(!String.IsNullOrWhiteSpace(entry.Detail)){
-    lines.Add(entry.Detail);
+    lines.Add(DisplayTimelineDetail(entry.Detail));
     // 旧版自动明细只保存了部分原值，补显示该节点保存的新值。
     if(entry.Detail.StartsWith("原任务名称：",StringComparison.Ordinal))lines.Add("变更后任务名称："+entry.Name);
     if(entry.Detail.StartsWith("原计划：",StringComparison.Ordinal)||entry.Detail.Contains("；原计划："))

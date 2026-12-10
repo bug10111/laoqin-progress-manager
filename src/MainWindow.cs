@@ -56,7 +56,7 @@ namespace LaoQin.ProgressManager {
 
    string identity="数据保存在这台电脑";
    if(store.IsTeam){
-    if(store.IsRoot)identity="管理员  "+store.Username;
+    if(store.IsRoot)identity="管理员  "+Model.RootDisplayName;
     else{
      var person=store.Data?.People.FirstOrDefault(p=>p.Id==store.PersonId&&!p.Deleted);
      identity=String.IsNullOrWhiteSpace(person?.Name)?"成员":"成员  "+person.Name;
